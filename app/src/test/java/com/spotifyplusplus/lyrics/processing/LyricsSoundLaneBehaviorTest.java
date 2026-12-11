@@ -93,24 +93,21 @@ public final class LyricsSoundLaneBehaviorTest {
         AiHttpTestControl.restore();
     }
 
-    @Test public void noWorkRunKeysThePaidAnswerToTheDisplayedBaseline() throws Exception {
+    @Test public void noWorkRunDoesNotSpendWhileAiReadingIsDisabled() throws Exception {
         LyricsDocument document = document();
         SoundArtifact displayed = displayedSound(document);
 
-        assertTrue(newLane().start("track", 1, document, false, RomanizationOptions.DEFAULTS,
-                displayed, "ko", true, (id, generation, snapshot) -> true,
-                new RecordingCallback()));
+        // AI 读音已整套停用（转写回到 1.6.5 的本地实现）。没有本地可读的行时，
+        // 这条链不该再发起任何付费请求，只把"完成"回报给会话。
+        org.junit.Assert.assertFalse("AI 读音停用后不应再走付费路径",
+                newLane().start("track", 1, document, false, RomanizationOptions.DEFAULTS,
+                        displayed, "ko", true, (id, generation, snapshot) -> true,
+                        new RecordingCallback()));
 
-        assertTrue("expected the gap fill to settle: " + callbacks,
-                await("complete"));
-
-        Set<String> laneIdentity = recordStore.keys();
-        assertEquals("one paid identity for the no-work run", 1, laneIdentity.size());
-        assertEquals("the request must be the displayed baseline's question",
-                referenceIdentity(document, displayed), laneIdentity);
-        assertNotEquals("a baseline-less question is a different bill",
-                referenceIdentity(document, null), laneIdentity);
-        assertTrue("the gap fill asked the provider", AiHttpTestControl.count() > 0);
+        assertTrue("expected the lane to settle: " + callbacks, await("complete"));
+        assertTrue("no paid identity may be written while AI reading is disabled",
+                recordStore.keys().isEmpty());
+        assertEquals("no provider call either", 0, AiHttpTestControl.count());
     }
 
     // --- Harness ----------------------------------------------------------

@@ -324,7 +324,10 @@ public final class AiSettings {
     }
 
     public boolean soundLayerEnabled() {
-        return store != null && Boolean.TRUE.equals(store.get(Settings.TRANSLITERATION_ENABLED));
+        // AI 读音暂时停用：模型侧读不出内容时只会留下一屏空转写，
+        // 而且会改变使用者选定的语言模式。转写回到 1.6.5 的本地实现，
+        // 等这一层重新设计好再打开（实验版本已另存）。
+        return false;
     }
 
     public String instructions(LayerKind layer) {

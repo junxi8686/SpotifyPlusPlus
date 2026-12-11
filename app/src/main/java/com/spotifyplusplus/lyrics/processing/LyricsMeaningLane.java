@@ -313,6 +313,12 @@ public final class LyricsMeaningLane {
             }
         }
 
+        XpLog.log(TAG + " start: backend=" + backend + " target=" + targetLang
+                + " source=" + sourceLang + "/" + effectiveSourceLang
+                + " translationPending=" + snapshot.translationPending
+                + " provider=" + (provider == null ? "null" : provider.getClass().getSimpleName())
+                + " work=" + work.size() + " lines=" + workerSnapshot.lines.size()
+                + " aiAuto=" + aiAutomatic);
         final DerivedLayerRun run = DerivedLayerRun.begin(context, LayerKind.MEANING, workerSnapshot, laneSequence);
         String retired = activeTag;
         activeTag = run.tag;

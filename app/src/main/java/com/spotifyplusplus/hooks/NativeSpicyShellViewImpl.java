@@ -343,6 +343,15 @@ final class NativeSpicyShellViewImpl extends FrameLayout {
      *  updateState() stands down entirely so the real per-frame track/lyrics pipeline can't
      *  clobber (or be clobbered by) the synthetic preview content. */
     private boolean demoModeActive;
+
+    /**
+     * 这一首歌里用户是否亲手打开过转写。
+     *
+     * <p>转写开关此前是全局持久的：点过一次之后，之后每首歌都会自动铺一屏读音，看起来像
+     * "打开就自动变成粤拼/假名/西里尔"。按曲目记住"点过没有"，换歌即为 false，只有点击
+     * 才把读音显示出来。
+     */
+    private boolean readingRequestedThisTrack;
     private SpotifyTrack demoTrack;
     private Bitmap demoArtBitmap;
     private long demoStartElapsedMs;
@@ -869,7 +878,7 @@ final class NativeSpicyShellViewImpl extends FrameLayout {
         switch (action) {
             case "sound-cycle": cycleTransliterationMode(preferences); return true;
             case "meaning-toggle": onTranslationTapped(); return true;
-            case "ai-sound": openAiLayerPanel(com.spotifyplusplus.lyrics.session.LayerKind.SOUND); return true;
+            case "ai-sound": return false; // AI 读音暂时停用
             case "ai-meaning": openAiLayerPanel(com.spotifyplusplus.lyrics.session.LayerKind.MEANING); return true;
             case "follow": resumeFollowCurrentLine(); return true;
             case "skip-gap": skipCurrentGap(); return true;
@@ -1753,15 +1762,13 @@ final class NativeSpicyShellViewImpl extends FrameLayout {
         refreshLikedButton(null);
         romanToggle.setOnClickListener(v -> {
             if (SoundToggleRouter.forGesture(false)
-                    == SoundToggleRouter.Action.CYCLE_LOCAL_MODE) cycleTransliterationMode(prefs);
-        });
-        romanToggle.setOnLongClickListener(v -> {
-            if (SoundToggleRouter.forGesture(true)
-                    == SoundToggleRouter.Action.OPEN_AI_PANEL) {
-                openAiLayerPanel(com.spotifyplusplus.lyrics.session.LayerKind.SOUND);
+                    == SoundToggleRouter.Action.CYCLE_LOCAL_MODE) {
+                // 用户亲手点的：从这一刻起这首歌才允许显示读音。
+                readingRequestedThisTrack = true;
+                cycleTransliterationMode(prefs);
             }
-            return true;
         });
+        romanToggle.setOnLongClickListener(v -> true); // AI 读音暂时停用
         translationToggle.setOnLongClickListener(v -> {
             openAiLayerPanel(com.spotifyplusplus.lyrics.session.LayerKind.MEANING);
             return true;
@@ -2410,7 +2417,10 @@ final class NativeSpicyShellViewImpl extends FrameLayout {
 
     private RomanizationOptions romanizationOptions() {
         LyricsRenderConfig cfg = renderConfig == null ? LyricsRenderConfig.read(activity, config) : renderConfig;
-        return new RomanizationOptions(chineseMode(), koreanMode(), cfg.chineseTones, cyrillicMode(), cfg.cyrillicKeepSigns);
+        RomanizationOptions base = new RomanizationOptions(chineseMode(), koreanMode(),
+                cfg.chineseTones, cyrillicMode(), cfg.cyrillicKeepSigns);
+        // 上一首留下的"粤拼"不能自动套到这一首普通话歌上；按当前文档再解析一次。
+        return document == null ? base : base.forDocument(document);
     }
 
     private boolean showRomanization() {
@@ -2434,7 +2444,16 @@ final class NativeSpicyShellViewImpl extends FrameLayout {
 
     private String chineseMode() {
         if (demoModeActive) return "pinyin";
-        return transliterationSession == null ? "" : transliterationSession.chineseMode();
+        if (transliterationSession == null) return "";
+        // cycle 是"循环到最后一次的状态"，1.6.5 里没有这个值；它会让上一首的粤拼跟着
+        // 普通话歌走。这里直接读存储值：只要设置本身是 cycle，就按默认拼音。
+        try {
+            String stored = new com.spotifyplusplus.SettingsStore(activity == null ? null : activity)
+                    .get(Settings.CHINESE_MODE);
+            if ("cycle".equals(stored)) return "pinyin";
+        } catch (Throwable ignored) {
+        }
+        return transliterationSession.chineseMode();
     }
 
     private String koreanMode() {
@@ -2572,6 +2591,7 @@ final class NativeSpicyShellViewImpl extends FrameLayout {
         LyricsSurfaceDocumentGate.Candidate candidate = documentGate.offer(id);
         ++NativeSpicyLyricsHook.fetchGeneration;
         RomanizationOptions loadOptions = romanizationOptions();
+        // 1.6.5 语义：开关开着就带读音，关着就不带；换歌不改变开关本身。
         boolean loadRomanization = showRomanization();
         LyricsDocumentProcessor.applyProcessedCachePreservingAi(activity.getApplicationContext(), doc,
                 loadOptions, GOOGLE_PROCESSING_VERSION);
@@ -4905,10 +4925,45 @@ final class NativeSpicyShellViewImpl extends FrameLayout {
         if (renderConfig == null || document == null) return false;
         String target = com.spotifyplusplus.lyrics.processing.SpicyProcessing
                 .toIso2(renderConfig.translationTarget);
+        if (target == null || target.isEmpty()) return false;
         String source = com.spotifyplusplus.lyrics.processing.SpicyProcessing
                 .toIso2(document.language);
-        if (target == null || source == null) return false;
-        return !target.isEmpty() && target.equalsIgnoreCase(source);
+        if (source == null || source.isEmpty()) source = scriptLanguageOf(document);
+        return !source.isEmpty() && target.equalsIgnoreCase(source);
+    }
+
+    /**
+     * The document's language read from its own characters, for the documents that arrive without
+     * one.
+     *
+     * <p>On device a NetEase document came back with an empty {@code language} field, so the
+     * same-language test had nothing to compare against and a Chinese song was still sent for
+     * translation - which then failed with {@code baseline_unavailable}. The characters are the
+     * evidence that is always there: Han without kana or hangul is Chinese, kana is Japanese,
+     * hangul is Korean, Cyrillic is Russian, and a line written in Latin letters is not Chinese.
+     */
+    private static String scriptLanguageOf(com.spotifyplusplus.lyrics.LyricsDocument doc) {
+        if (doc == null || doc.lines == null) return "";
+        int han = 0, kana = 0, hangul = 0, latin = 0, cyrillic = 0, sampled = 0;
+        for (com.spotifyplusplus.lyrics.LyricsLine line : doc.lines) {
+            if (line == null || line.text == null || line.interlude) continue;
+            String text = line.text;
+            for (int i = 0; i < text.length() && sampled < 400; i++, sampled++) {
+                char c = text.charAt(i);
+                if (c >= 0x3040 && c <= 0x30FF) kana++;
+                else if ((c >= 0xAC00 && c <= 0xD7AF) || (c >= 0x1100 && c <= 0x11FF)) hangul++;
+                else if ((c >= 0x4E00 && c <= 0x9FFF) || (c >= 0x3400 && c <= 0x4DBF)) han++;
+                else if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) latin++;
+                else if (c >= 0x0400 && c <= 0x04FF) cyrillic++;
+            }
+            if (sampled >= 400) break;
+        }
+        if (kana > 0) return "ja";
+        if (hangul > 0) return "ko";
+        if (han > 0 && han >= latin) return "zh";
+        if (cyrillic > han && cyrillic > latin) return "ru";
+        if (latin > 0) return "en";
+        return "";
     }
 
     private void onSettingsClosed() {
@@ -5047,6 +5102,9 @@ final class NativeSpicyShellViewImpl extends FrameLayout {
     /** Desktop's primary-click policy, applied before the normal visibility toggle. */
     private boolean shouldGenerateAi(com.spotifyplusplus.lyrics.session.LayerKind layer) {
         if (document == null || isLayerBusy(layer)) return false;
+        // 中文歌翻成中文不是翻译：既不发起请求，也不留失败提示，换歌后自动恢复。
+        if (layer == com.spotifyplusplus.lyrics.session.LayerKind.MEANING
+                && translationTargetIsTheLyricsLanguage()) return false;
         AiSettings settings = aiSettings;
         if (!settings.generateThenToggle() || !settings.canRequest()) return false;
         return !hasAiLayerOutput(layer);
@@ -5868,6 +5926,7 @@ final class NativeSpicyShellViewImpl extends FrameLayout {
         LyricsTransliterationSession.CycleResult result =
                 transliterationSession.cycle(activeLineHasJapanese(), activeLineHasChinese(),
                         activeLineHasKorean(), activeLineHasCyrillic());
+        // 这里可能由程序调用（恢复状态等），不能当成"用户点了"，所以不置位。
         prefs.edit()
                 .putBoolean(Settings.NATIVE_SPICY_ROMANIZATION.key, result.showRomanization)
                 .putString(Settings.LAST_JAPANESE_CYCLE_MODE.key, transliterationSession.japaneseReadingMode())
@@ -6249,7 +6308,11 @@ final class NativeSpicyShellViewImpl extends FrameLayout {
         romanToggle.setContentDescription(jp ? "Toggle Japanese reading" : cn ? "Toggle Chinese transliteration" : "Toggle transliteration");
         textFactory.styleIconChip(romanToggle, showRomanization()
                 && hasLayerOutput(com.spotifyplusplus.lyrics.session.LayerKind.SOUND));
-        setToggleVisibility(translationToggle, renderConfig.translationEnabled && documentHasTranslationCandidate() ? View.VISIBLE : View.GONE);
+        // 目标语言就是这首歌的语言时，翻译这一行在这首歌里没有意义：直接不显示，
+        // 换到别的语言的歌再自动出现（判定跟着当前文档走，不是一次性的全局开关）。
+        setToggleVisibility(translationToggle, renderConfig.translationEnabled
+                && documentHasTranslationCandidate()
+                && !translationTargetIsTheLyricsLanguage() ? View.VISIBLE : View.GONE);
         textFactory.styleIconChip(translationToggle, showTranslation()
                 && hasLayerOutput(com.spotifyplusplus.lyrics.session.LayerKind.MEANING));
         // A new track may settle while the frame scheduler sleeps. Sync authority badges here so

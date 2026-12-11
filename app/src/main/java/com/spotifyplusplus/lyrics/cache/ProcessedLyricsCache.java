@@ -236,6 +236,7 @@ public final class ProcessedLyricsCache {
         JsonObject rows = Json.optObject(record, "rows");
         if (rows == null) return Applied.NONE;
         int applied = 0;
+        int suspicious = 0;
         boolean complete = Json.optBoolean(record, false, "complete");
         for (CanonicalRow row : base.rows) {
             LyricsLine line = lineFor(doc, row);
@@ -253,11 +254,18 @@ public final class ProcessedLyricsCache {
                 complete = false;
                 continue;
             }
+            // 「译文」和原文一模一样，等于没翻。日/韩歌里出现过这种记录：某次把原文当成译文
+            // 存进了缓存，之后每次命中都显示"已翻译"，屏幕上却还是原文。按缺失处理，让它重翻。
+            if (translated.trim().equalsIgnoreCase(safe(line.text).trim())) {
+                complete = false;
+                continue;
+            }
             line.translatedText = translated;
+            if (stillSourceScript(translated)) suspicious++;
             applied++;
         }
         XpLog.log(TAG + " meaning applied rows=" + applied + "/" + base.rows.size()
-                + " complete=" + complete);
+                + " complete=" + complete + " suspicious=" + suspicious);
         return new Applied(applied > 0, complete, applied);
     }
 
@@ -531,6 +539,17 @@ public final class ProcessedLyricsCache {
         record.addProperty("readingSchemaVersion", READING_SCHEMA_VERSION);
         record.addProperty("complete", complete);
         return record;
+    }
+
+    /** 译文里还带着假名或韩文：说明这一行并没有被翻译成中文。 */
+    private static boolean stillSourceScript(String translated) {
+        if (translated == null) return false;
+        for (int i = 0; i < translated.length(); i++) {
+            char c = translated.charAt(i);
+            if (c >= 0x3040 && c <= 0x30FF) return true;
+            if ((c >= 0xAC00 && c <= 0xD7AF) || (c >= 0x1100 && c <= 0x11FF)) return true;
+        }
+        return false;
     }
 
     private static LyricsLine lineFor(LyricsDocument doc, CanonicalRow row) {

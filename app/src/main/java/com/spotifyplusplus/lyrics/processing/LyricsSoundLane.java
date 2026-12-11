@@ -135,6 +135,11 @@ public final class LyricsSoundLane {
     ) {
         if (snapshot == null || snapshot.lines.isEmpty()) return false;
         final boolean wanted = snapshot.romanizationPending && showRomanization;
+        XpLog.log(TAG + " start: show=" + showRomanization
+                + " pending=" + snapshot.romanizationPending
+                + " lines=" + snapshot.lines.size()
+                + " explicit=" + explicitAiRequest
+                + " opts=" + (opts == null ? "null" : opts.chineseMode));
         LyricsDocument workerSnapshot = LyricsDocument.copyOf(snapshot);
         if (workerSnapshot == null || workerSnapshot.lines.isEmpty()) return false;
         String fullText = LyricsDocumentProcessor.collectText(workerSnapshot);
@@ -175,6 +180,16 @@ public final class LyricsSoundLane {
         if (localWork.isEmpty() && networkWork.isEmpty()) {
             AiSettings settings = settingsSource.create(context);
             boolean aiConfigured = settings.soundLayerEnabled() && settings.isConfigured();
+            // 设备上没有 AI 读音时，看不出是"没开启"还是"没配置"还是"没有待读的行"。
+            // 这一行把三个判据都写出来，导出的日志里就能直接回答。
+            XpLog.log(TAG + " sound lane idle: show=" + showRomanization
+                    + " pending=" + snapshot.romanizationPending
+                    + " lines=" + snapshot.lines.size()
+                    + " aiSoundEnabled=" + settings.soundLayerEnabled()
+                    + " aiConfigured=" + settings.isConfigured()
+                    + " auto=" + settings.pronunciationAutomatic()
+                    + " explicit=" + explicitAiRequest
+                    + " / baseline=" + settings.soundUsesBaseline());
             if (aiConfigured) {
                 startAiGapFill(run, id, generation, snapshot, displayedSound, displayedSound, settings,
                         explicitAiRequest || settings.pronunciationAutomatic(), currentGuard, callback,
@@ -546,6 +561,18 @@ public final class LyricsSoundLane {
                         run.configId(), result.artifact.provenance, composedEntries,
                         isPartialCoverage(composedEntries, requiredRowIds));
                 final int filled = result.artifact.size();
+                if (filled == 0) {
+                    // 模型"成功"返回但一行读音都没有：不能报成已完成，否则界面显示完成、
+                    // 歌词下面却是空的，使用者只能反复点。保持原样并报失败，让重试有意义。
+                    post(run, id, generation, snapshot, currentGuard, new Runnable() {
+                        @Override public void run() {
+                            callback.complete(LayerKind.SOUND, fallback,
+                                    LayerFailure.of(LayerFailure.Reason.MALFORMED),
+                                    "AI reading returned nothing", 0);
+                        }
+                    });
+                    return;
+                }
                 post(run, id, generation, snapshot, currentGuard, new Runnable() {
                     @Override public void run() {
                         callback.complete(LayerKind.SOUND, composed, LayerFailure.NONE,

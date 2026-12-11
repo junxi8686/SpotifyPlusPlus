@@ -734,7 +734,9 @@ public final class Settings {
 
     public static final Setting<String> CHINESE_CHARACTER_FORM = enumSetting(false,
             "lyrics_chinese_character_form", TRANSLITERATION, "Convert Chinese characters",
-            "original", "original", "simplified"
+            // 默认转简体：大部分使用者的期望是简体，原来默认 "original" 会让网易云/Apple 给的
+            // 繁体歌词原样上屏，看起来像"设置没生效"。想保留繁体的人把这一行改成 original。
+            "simplified", "original", "simplified"
     );
 
     public static final Setting<String> KOREAN_ROMANIZATION = enumSetting(false,

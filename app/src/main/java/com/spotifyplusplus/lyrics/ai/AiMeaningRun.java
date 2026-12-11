@@ -63,8 +63,10 @@ public final class AiMeaningRun {
         }
 
         if (refineGoogle && (googleBaseline == null || googleBaseline.isEmpty())) {
-            return new Result(null, AiRunOutcome.failed(null,
-                    AiChunkFailure.of(AiFailureReason.BASELINE_UNAVAILABLE), true));
+            // 没有 Google 草稿时不要直接判死。设备日志里这正是 AI 翻译"用不了"的样子：
+            // google settled requested=0 translated=0，紧接着 baseline_unavailable，
+            // 而原文本身完全够模型翻译。此处降级为"按原文翻译"，由模型直接产出译文。
+            refineGoogle = false;
         }
         List<AiLine> rows = AiRows.forMeaning(base, document, googleBaseline, refineGoogle);
         if (!AiRows.hasWork(rows)) return new Result(null, AiRunOutcome.nothingToDo());

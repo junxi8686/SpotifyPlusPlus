@@ -50,7 +50,8 @@ public class TransliterationShellStateTest {
         assertEquals(Settings.LAST_CHINESE_CYCLE_MODE.defaultValue, state.chineseMode());
         assertEquals(Settings.LAST_KOREAN_CYCLE_MODE.defaultValue, state.koreanMode());
         assertEquals(Settings.LAST_CYRILLIC_CYCLE_MODE.defaultValue, state.cyrillicMode());
-        assertEquals(ChineseCharacterForm.ORIGINAL, state.characterForm());
+        // 1.7.0 起默认转简体：繁体歌词不再原样上屏。
+        assertEquals(ChineseCharacterForm.SIMPLIFIED, state.characterForm());
     }
 
     @Test
@@ -120,7 +121,7 @@ public class TransliterationShellStateTest {
     public void characterFormFollowsThePanelWriteWithoutRemounting() {
         FakeStore store = new FakeStore();
         TransliterationShellState state = TransliterationShellState.read(store);
-        assertEquals(ChineseCharacterForm.ORIGINAL, state.characterForm());
+        assertEquals(ChineseCharacterForm.SIMPLIFIED, state.characterForm());
 
         // This fork ships only two character forms: ORIGINAL and SIMPLIFIED. A stored
         // "traditional" therefore resolves to ORIGINAL — the documented degradation, chosen so

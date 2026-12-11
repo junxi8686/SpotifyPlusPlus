@@ -33,7 +33,53 @@ public final class SpicyProcessing {
             if (looksLikeLatinLyricLine(text)) return !looksClearlyEnglish(text);
             return lineLooksNonTargetLatin(text, targetLang);
         }
+        // 目标语言与这一行本身的文字相同：没有可翻译的内容。
+        // 以前这里直接 return true，于是中文歌（目标也是中文）被整首送去翻译，屏幕上出现
+        // 一行中文与它自己的"译文"。按文字判断，不依赖检测器是否可用。
+        String target = toIso2(targetLang);
+        if ("zh".equals(target)) {
+            return hasKana(text) || hasHangul(text) || hasLatinLetter(text);
+        }
+        if ("ja".equals(target)) return !hasKana(text) && hasNonHanLetter(text);
+        if ("ko".equals(target)) return !hasHangul(text) && hasNonHanLetter(text);
         return true;
+    }
+
+    /** 假名：日语行即使全是汉字也可能该翻，但只要有假名就是日语原文。 */
+    private static boolean hasKana(String text) {
+        if (text == null) return false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c >= 0x3040 && c <= 0x30FF) return true;
+        }
+        return false;
+    }
+
+    private static boolean hasHangul(String text) {
+        if (text == null) return false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if ((c >= 0xAC00 && c <= 0xD7AF) || (c >= 0x1100 && c <= 0x11FF)) return true;
+        }
+        return false;
+    }
+
+    private static boolean hasLatinLetter(String text) {
+        if (text == null) return false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) return true;
+        }
+        return false;
+    }
+
+    private static boolean hasNonHanLetter(String text) {
+        if (text == null) return false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (Character.isLetter(c)) return true;
+        }
+        return false;
     }
 
     public static boolean shouldTranslateLine(String text, String sourceLang, String targetLang) {
@@ -52,7 +98,13 @@ public final class SpicyProcessing {
         String detectedIso2 = detection != null && detection.hasLanguage()
                 ? toIso2(detection.language) : null;
         if (detectedIso2 != null && !isBlank(detectedIso2)
-                && detectedIso2.equalsIgnoreCase(targetLang)) return false;
+                && detectedIso2.equalsIgnoreCase(targetLang)) {
+            // 检测器把日语/韩语行认成中文是常见的（都是汉字/东亚文字）。这一行里如果有假名
+            // 或韩文，它就不是中文，不能因为检测结果而跳过翻译——设备上"只有英文能翻、
+            // 日韩不能翻"就是这么来的。目标语言不是中文时同理，按文字本身判断。
+            boolean clearlyOtherScript = hasKana(trimmed) || hasHangul(trimmed);
+            if (!clearlyOtherScript) return false;
+        }
         if (hasObviousNonTargetScript(trimmed, targetLang)) return true;
         if (detection != null && detection.hasLanguage()) {
             // Detector truth wins over the source hint: a hint can be wrong or stale, and the

@@ -45,9 +45,8 @@ public final class RomanizationOptions {
      * the Cyrillic half of the upstream resolver has no counterpart to map onto.
      */
     public RomanizationOptions forDocument(LyricsDocument doc) {
-        if (!ChineseAutoMode.isAuto(chineseMode)) return this;
-        return new RomanizationOptions(ChineseAutoMode.resolve(chineseMode, doc), koreanMode,
-                chineseTones, cyrillicMode, cyrillicKeepSigns, chineseOutputStyle);
+        // 1.6.5 语义：选项就是选项，不按歌改写、不自动切换语言模式。
+        return this;
     }
 
     public static final RomanizationOptions DEFAULTS = new RomanizationOptions(

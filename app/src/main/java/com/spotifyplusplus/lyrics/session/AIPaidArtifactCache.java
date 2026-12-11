@@ -332,7 +332,35 @@ public final class AIPaidArtifactCache {
         if (result != null) return result;
         synchronized (LOCK) {
             if (database == null) database = new AIPaidArtifactDatabase(context);
-            return database;
+            result = database;
+            try {
+                // Opening is not enough: a ledger left half-written by a killed process opens fine
+                // and then fails every read and reserve with SQLiteException, which is exactly how
+                // AI translation reported "storage_unavailable" on device. quick_check costs one
+                // statement at startup and turns a dead ledger into a fresh one.
+                android.database.sqlite.SQLiteDatabase db = result.getWritableDatabase();
+                try (android.database.Cursor c = db.rawQuery("PRAGMA quick_check(1)", null)) {
+                    if (c != null && c.moveToFirst()) {
+                        String verdict = c.getString(0);
+                        if (verdict != null && !"ok".equalsIgnoreCase(verdict.trim())) {
+                            throw new android.database.sqlite.SQLiteException("quick_check: " + verdict);
+                        }
+                    }
+                }
+            } catch (Throwable failure) {
+                try {
+                    result.close();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    context.deleteDatabase(AIPaidArtifactDatabase.NAME);
+                } catch (Throwable ignored) {
+                }
+                database = new AIPaidArtifactDatabase(context);
+                Diagnostics.warn("AIPaidArtifactCache", "ledger-recreated", failure);
+                result = database;
+            }
+            return result;
         }
     }
 

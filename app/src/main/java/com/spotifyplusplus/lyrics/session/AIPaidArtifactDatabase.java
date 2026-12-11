@@ -17,6 +17,8 @@ import java.util.List;
 /** Spotify-process SQLite storage for paid AI records and pre-call capacity reservations. */
 final class AIPaidArtifactDatabase extends SQLiteOpenHelper {
     private static final String DATABASE = "SpicyPaidAiLedger.db";
+    /** The file name, shared with the cache so a broken ledger can be dropped and remade. */
+    static final String NAME = DATABASE;
     private static final int VERSION = 1;
     private static final String TABLE_ENTRIES = "paid_entries";
     private static final String TABLE_RESERVATIONS = "reservations";

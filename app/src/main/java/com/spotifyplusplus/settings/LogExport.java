@@ -76,7 +76,7 @@ public final class LogExport {
     /** The report text. Separated so a test can assert it carries no lyric text. */
     static String report(Context context, SettingsStore store) {
         StringBuilder out = new StringBuilder(2048);
-        out.append("Spotify++ diagnostic snapshot\n");
+        out.append("Spotify++ diagnostic snapshot + logcat tail\n");
         out.append("Generated: ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT)
                 .format(new Date())).append('\n');
         out.append("Version: ").append(BuildStamp.VERSION).append(" (").append(BuildStamp.FULL).append(")\n");
@@ -111,14 +111,85 @@ public final class LogExport {
         out.append("translation target: ").append(value(store, Settings.TRANSLATION_TARGET)).append('\n');
         out.append("translation backend: ").append(value(store, Settings.TRANSLATION_BACKEND)).append('\n');
         out.append("chinese mode: ").append(value(store, Settings.CHINESE_MODE)).append('\n');
+        out.append("chinese characters: ")
+                .append(value(store, Settings.CHINESE_CHARACTER_FORM)).append('\n');
         out.append("prefetch next song: ").append(flag(store, Settings.PREFETCH_NEXT_SONG)).append('\n');
         out.append("ai enabled: ").append(flag(store, Settings.AI_ENABLED)).append('\n');
+        out.append('\n');
+
+        out.append("[Module log]\n");
+        out.append(logcatDump());
         out.append('\n');
 
         out.append("[Notes]\n");
         out.append("- No lyric text, tokens or credentials are recorded in this file.\n");
         out.append("- Share this file when reporting a problem; nothing is uploaded automatically.\n");
         return out.toString();
+    }
+
+    /**
+     * The tail of logcat, read from inside the hooked Spotify process.
+     *
+     * <p>An app cannot read other apps' logs, but this module runs in Spotify's own UID, so the
+     * lines it wrote - and the framework lines about that process - are readable without any
+     * permission. That is what makes a real log available from a settings button: the lines the
+     * owner would otherwise have to capture over adb.
+     *
+     * <p>Bounded twice: logcat itself is asked for a fixed number of lines, and the reader stops
+     * after {@link #MAX_LOG_CHARS}. Failure is reported as a line, never thrown, because the rest
+     * of the snapshot is still useful.
+     */
+    private static String logcatDump() {
+        Process process = null;
+        try {
+            process = new ProcessBuilder("logcat", "-d", "-v", "time", "-t", "4000")
+                    .redirectErrorStream(true).start();
+            StringBuilder collected = new StringBuilder(16384);
+            try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (!relevant(line)) continue;
+                    collected.append(line).append('\n');
+                    if (collected.length() >= MAX_LOG_CHARS) {
+                        collected.append("... (truncated)\n");
+                        break;
+                    }
+                }
+            }
+            try {
+                process.destroy();
+            } catch (Throwable ignored) {
+            }
+            if (collected.length() == 0) return "(no matching lines in the current buffer)\n";
+            return collected.toString();
+        } catch (Throwable failure) {
+            if (process != null) {
+                try {
+                    process.destroy();
+                } catch (Throwable ignored) {
+                }
+            }
+            return "(logcat unavailable: " + failure.getClass().getSimpleName() + ")\n";
+        }
+    }
+
+    /** 4k lines is already more than a bug report needs; this caps the file at a few hundred KB. */
+    private static final int MAX_LOG_CHARS = 512 * 1024;
+
+    /**
+     * Lines worth keeping: this module's own tags, the loader's lines about it, storage failures,
+     * and crashes. Everything else is noise from Spotify's other subsystems.
+     */
+    private static boolean relevant(String line) {
+        if (line == null || line.isEmpty()) return false;
+        return line.contains("SpicyEX")
+                || line.contains("SpotifyPlus")
+                || line.contains("LSPosed")
+                || line.contains("SQLiteException")
+                || line.contains("FATAL EXCEPTION")
+                || line.contains("AndroidRuntime")
+                || line.contains("spotifyplusplus");
     }
 
     private static String style(SettingsStore store) {

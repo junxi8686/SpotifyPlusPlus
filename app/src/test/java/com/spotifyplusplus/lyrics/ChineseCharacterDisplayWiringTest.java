@@ -139,8 +139,9 @@ public class ChineseCharacterDisplayWiringTest {
     }
 
     @Test
-    public void theRowIsRegisteredWithTwoValuesAndDefaultsToNoConversion() {
-        assertEquals("original", Settings.CHINESE_CHARACTER_FORM.defaultValue);
+    public void theRowIsRegisteredWithTwoValuesAndDefaultsToSimplified() {
+        // 默认改成 simplified：多数使用者的期望是简体，繁体歌词不再原样上屏。
+        assertEquals("simplified", Settings.CHINESE_CHARACTER_FORM.defaultValue);
         assertEquals(Arrays.asList("original", "simplified"),
                 Settings.CHINESE_CHARACTER_FORM.allowedValues);
         // SettingsUiSchema was deleted in the v2.1.4 merge; the panel's row order now lives in
@@ -152,7 +153,8 @@ public class ChineseCharacterDisplayWiringTest {
             if (spec.setting == Settings.CHINESE_CHARACTER_FORM) { registered = true; break; }
         }
         assertTrue("the row must be registered in the reading section's panel order", registered);
-        // There is no Traditional direction to offer, so nothing may coerce towards one.
-        assertEquals("original", Settings.CHINESE_CHARACTER_FORM.coerce("traditional"));
+        // There is no Traditional direction to offer. An install carrying the old "traditional"
+        // label now falls back to the schema default, which converts to Simplified.
+        assertEquals("simplified", Settings.CHINESE_CHARACTER_FORM.coerce("traditional"));
     }
 }
