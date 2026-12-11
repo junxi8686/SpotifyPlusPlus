@@ -133,6 +133,40 @@ public final class CatalogDecisions {
                 replaced ? "refreshed" : "stored");
     }
 
+    /**
+     * The owner's own TTML file: stored as this track's local candidate and pinned in one commit.
+     *
+     * <p>Replacing rather than adding. One track has one imported file, so importing again
+     * supersedes the previous local document instead of leaving a second row that the picker
+     * cannot tell apart. Every other source's candidates stay exactly as they were, and the pin
+     * means the file is what renders - an import is an explicit act, not a candidate to rank.
+     */
+    public static CatalogChange importUserCandidate(CatalogState state, CatalogPolicy policy,
+                                                    CatalogCandidate candidate, CatalogTrack track,
+                                                    long nowMs) {
+        if (candidate == null || candidate.sourceId != SourceId.LOCAL
+                || !state.trackId.equals(candidate.trackId)) {
+            return CatalogChange.refused(render(state, policy), "invalid-candidate");
+        }
+        List<CatalogCandidate> next = new ArrayList<>();
+        List<String> retired = new ArrayList<>();
+        for (CatalogCandidate existing : state.candidates) {
+            if (existing.sourceId == SourceId.LOCAL) {
+                retired.add(existing.candidateId);
+            } else {
+                next.add(existing);
+            }
+        }
+        next.add(candidate);
+        ProviderRecord before = state.provider(SourceId.LOCAL);
+        CatalogSelection pin = new CatalogSelection(state.trackId, SelectionMode.MANUAL,
+                candidate.candidateId, candidate.sourceId, candidate.providerItemId,
+                candidate.canonicalDigest);
+        return change(state, policy, track, next, Collections.singletonList(candidate),
+                Collections.singletonList(before.succeeded(nowMs)), retired, pin,
+                "imported-local");
+    }
+
     /** A provider answered without a usable candidate, or could not be reached. */
     public static CatalogChange providerFailure(CatalogState state, CatalogPolicy policy,
                                                 SourceId source, ProviderStatus status,

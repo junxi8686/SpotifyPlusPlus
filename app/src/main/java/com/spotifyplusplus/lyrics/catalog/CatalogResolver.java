@@ -187,6 +187,94 @@ public final class CatalogResolver {
     static final int POINTS_LANGUAGE_MATCH = 3;
 
     /**
+     * Identity evidence, before the duration factor: how strongly a candidate's own record says it
+     * is this track, on a 0..100 scale.
+     *
+     * <p>The four rungs mirror the four match methods the catalog stores. They are not points in the
+     * total: identity answers "is this the same song", and the points table answers "which of the
+     * records for this song is the better one to show". Keeping the two apart and giving identity the
+     * veto over a swap is what stops a carefully formatted lyric for a different recording from
+     * displacing a plain lyric for this one - the lesson the Folia player's matcher states with its
+     * title/artist/album split and its minimum score: identity first, polish second.
+     */
+    static final double IDENTITY_EXACT_ID = 100d;
+    static final double IDENTITY_EXACT_MAPPING = 85d;
+    static final double IDENTITY_KARAOKE = 70d;
+    static final double IDENTITY_STRONG_SEARCH = 50d;
+
+    /**
+     * The share of the Simplified points an identity score is worth, 0.6..1.
+     *
+     * <p>Simplified script is a preference about how the characters look, not evidence about which
+     * recording this is. Paid in full when the candidate was found by id or a provider mapping, and
+     * at 60% for a free-text search, so five points of Simplified cannot outvote a missing identity.
+     */
+    static double scriptIdentityFactor(double identityScore) {
+        double share = identityScore / 100d;
+        return Math.max(0.6d, Math.min(1d, share));
+    }
+
+    /**
+     * A multiplier on the whole total by how far the document's length is from the recording's.
+     *
+     * <p>Not an elimination: on device one round had every source 24 to 39 seconds short of the
+     * recording and all of them were correct lyrics, so a hard cut-off would empty the round. A
+     * document that ends a long way from the recording still renders, it just stops winning ties
+     * against one that ends on time.
+     */
+    static double durationConfidenceFactor(CatalogCandidate candidate) {
+        if (candidate == null || candidate.timingLevel == TimingLevel.UNSYNCED) return 1d;
+        long distance = Math.abs(candidate.durationDeltaMs);
+        if (distance <= 5000L) return 1d;
+        if (distance <= 10000L) return 0.9d;
+        if (distance <= 20000L) return 0.75d;
+        return 0.6d;
+    }
+
+    /**
+     * Points for a document that carries duet alignment - the (A)/(B) split a provider marks on
+     * lines sung by different voices.
+     *
+     * <p>Paid because a duet document cannot be reconstructed from a plain one: once a source hands
+     * over two aligned voices the renderer can show both, and no amount of timing or translation
+     * makes up for losing them.
+     */
+    static final int POINTS_DUET = 2;
+
+    /** Points for background-vocal lines, for the same reason as {@link #POINTS_DUET}. */
+    static final int POINTS_BACKGROUND_VOCALS = 1;
+
+    /** Points for a provider transliteration (romanisation) that would otherwise have to be bought. */
+    static final int POINTS_PROVIDER_TRANSLITERATION = 1;
+
+    /** Points for a document that carries songwriters or a credit line. */
+    static final int POINTS_CREDITS = 1;
+
+    /**
+     * How much identity a challenger from another source may lose against the seated winner before
+     * the swap is refused outright. Five points of a hundred is slack for two providers measuring
+     * the same recording's length slightly differently.
+     */
+    static final double SWAP_IDENTITY_SLACK = 5d;
+    /**
+     * The identity a challenger needs before a finer timeline lets it through the swap gate.
+     *
+     * <p>Word- or syllable-level timing is the reason the table prefers a source at all, and the
+     * provider that resolves Spotify ids is not always the provider that has a word-timed document.
+     * A floor rather than no gate: a search hit that is nine seconds off its own recording is a
+     * different edit, and its timeline must not displace a correct line-timed one.
+     */
+    static final double IDENTITY_TIMING_UPGRADE_FLOOR = 30d;
+
+    /**
+     * The total a challenger has to beat the seated winner by before it takes the seat. Half a point
+     * is the smallest difference the table can express, so it means "strictly better" without
+     * demanding a whole component's worth of improvement: a translation line more, or a closer
+     * timeline, is enough, while a row that only re-arrived is not.
+     */
+    static final double SWAP_MARGIN = 0.5d;
+
+    /**
      * The highest total attainable: the sum of every component, the larger timing tier standing in
      * for the mutually exclusive pair, and each graded component at its maximum. Twenty.
      */
@@ -366,8 +454,11 @@ public final class CatalogResolver {
                     describe("auto-incumbent-same-digest", incumbent), false);
         }
         if (!strictlyBetterRank(fresh.winner, incumbent, configuredOrder, preferChineseTranslation)) {
+            String hold = crossSourceIdentityTooWeak(fresh.winner, incumbent)
+                    ? "auto-incumbent-identity-hold"
+                    : "auto-incumbent-hold";
             return new CatalogRanker.Resolution(incumbent,
-                    describe("auto-incumbent-hold", incumbent), false);
+                    describe(hold, incumbent), false);
         }
         return fresh;
     }
@@ -599,11 +690,22 @@ public final class CatalogResolver {
         final int languageMatch;
         /** Points for provider translation coverage, 0..{@link #POINTS_TRANSLATION_MAX}. */
         final double translation;
+        /**
+         * The identity evidence this row carries, 0..100, before it is turned into a factor; see
+         * {@link #identityScore}. Kept for the trace and for the swap gate.
+         */
+        final double identity;
         /** The graded duration points, 0..{@link #POINTS_DURATION_MAX}; see {@link #durationPoints}. */
         final int duration;
         final int complete;
         /** Points for how the row was matched, 0..{@link #POINTS_MATCH_EXACT}; see {@link #matchPoints}. */
         final int match;
+        /**
+         * Points for what the document can show that its rivals cannot: duet alignment,
+         * background vocals, a provider transliteration, a credit line. See
+         * {@link #capabilityPoints}.
+         */
+        final int capability;
         /** True when the document runs ten seconds or more past the recording's end. */
         final boolean eliminated;
         /** The sum of the components, 0..{@link #MAX_SCORE}. */
@@ -613,7 +715,10 @@ public final class CatalogResolver {
                        String trackFamily, boolean preferChineseTranslation) {
             this.candidate = candidate;
             this.timing = timingPoints(candidate.timingLevel);
-            this.script = scriptPoints(measure);
+            this.identity = identityScore(candidate);
+            // 简体是“好看”的分，不该盖过“是不是同一首歌”。按身份打折：精确匹配全额，
+            // 纯搜索只拿六成，避免一份格式漂亮的错歌压过正确但朴素的版本。
+            this.script = (int) Math.round(scriptPoints(measure) * scriptIdentityFactor(this.identity));
             this.traditionalShare = measure.traditionalShare;
             this.simplifiedShare = measure.simplifiedShare;
             this.language = measure.language;
@@ -625,8 +730,11 @@ public final class CatalogResolver {
             this.duration = duration;
             this.complete = candidate.complete ? POINTS_COMPLETE : 0;
             this.match = matchPoints(candidate);
+            this.capability = capabilityPoints(candidate);
             this.eliminated = eliminated(candidate);
-            this.total = timing + script + translation + duration + complete + match + languageMatch;
+            this.total = (timing + script + translation + duration + complete + match + languageMatch
+                    + capability)
+                    * durationConfidenceFactor(candidate);
         }
     }
 
@@ -816,6 +924,70 @@ public final class CatalogResolver {
     }
 
     /**
+     * Points for the extras only this document carries.
+     *
+     * <p>Duet alignment, background vocals, a provider transliteration and a credit line are all
+     * things the renderer can show and no other source can be asked for once the seat is taken.
+     * They are small and additive on purpose: a duet document should win a close call, never
+     * outrank a document that is simply the right recording while it is not.
+     */
+    static int capabilityPoints(CatalogCandidate candidate) {
+        if (candidate == null) return 0;
+        int points = 0;
+        if (candidate.hasDuet) points += POINTS_DUET;
+        if (candidate.hasBackgroundVocals) points += POINTS_BACKGROUND_VOCALS;
+        if (candidate.hasProviderTransliteration) points += POINTS_PROVIDER_TRANSLITERATION;
+        if (candidate.hasCredits) points += POINTS_CREDITS;
+        return points;
+    }
+
+    /**
+     * How strongly this candidate's own record says it is this track, 0..100.
+     *
+     * <p>Two pieces of evidence, multiplied. The match method is the rung - the catalog already
+     * records whether the provider was found by Spotify's id, by its own identity mapping, by a
+     * karaoke substitution or by a free-text search - and the measured length of the document is the
+     * factor: within a second of the recording is full evidence, and by ten seconds off it is a
+     * tenth. The duration factor is absolute rather than graded across the round, because it answers
+     * "is this the same recording at all", which is a question about one row and not a contest.
+     *
+     * <p>Two things read it, and neither is the total. It breaks a tie between rows that scored the
+     * same (see {@link #rankOrder}), and it is what the cross-source swap gate compares, so a
+     * challenger whose own record is weaker evidence cannot take a seated winner's place on
+     * formatting alone (see {@link #crossSourceIdentityTooWeak}). The table itself stays
+     * quality-only: exactness is still the two points {@link #POINTS_MATCH_EXACT} says it is.
+     */
+    static double identityScore(CatalogCandidate candidate) {
+        if (candidate == null) return 0d;
+        double rung;
+        switch (candidate.matchMethod) {
+            case EXACT_SPOTIFY_ID: rung = IDENTITY_EXACT_ID; break;
+            case EXACT_PROVIDER_MAPPING: rung = IDENTITY_EXACT_MAPPING; break;
+            case KARAOKE_SUBSTITUTION: rung = IDENTITY_KARAOKE; break;
+            case STRONG_SEARCH: rung = IDENTITY_STRONG_SEARCH; break;
+            default: return 0d;
+        }
+        return rung * durationIdentityFactor(candidate.durationDeltaMs);
+    }
+
+    /**
+     * The length factor of {@link #identityScore}: one for a document that ends within a second of
+     * the recording, and a falling share as the gap widens.
+     *
+     * <p>Stepped rather than linear because the interesting question is categorical - the same
+     * master, a slightly trimmed master, an extended mix - and a smooth curve would blur exactly the
+     * steps a listener can hear.
+     */
+    static double durationIdentityFactor(long deltaMs) {
+        long distance = Math.abs(deltaMs);
+        if (distance <= 1000L) return 1d;
+        if (distance <= 3000L) return 0.95d;
+        if (distance <= 5000L) return 0.75d;
+        if (distance <= 10000L) return 0.35d;
+        return 0.1d;
+    }
+
+    /**
      * True when the document has lines ten seconds or more after the recording has ended, which is
      * what makes it a different edit. One-sided; see {@link #DURATION_LIMIT_MS}.
      */
@@ -978,11 +1150,20 @@ public final class CatalogResolver {
 
     /**
      * The comparison itself, over rows that are already scored: elimination first, so no total can
-     * outrank a survivor, then the total, then the provider tie-break, then the stable id.
+     * outrank a survivor, then the total, then the identity evidence, then the provider tie-break,
+     * then the stable id.
+     *
+     * <p>Identity sits between the total and the provider only as a tie-break: two rows that scored
+     * the same are not equally good evidence that this is the track, and the row whose own record
+     * says so more strongly is the one to show. It never reorders rows whose totals differ - the
+     * table decides those, which is what keeps a word-timed lyric from a search ahead of a
+     * line-timed one that was found by Spotify's id.
      */
     private static int rankOrder(Points a, Points b, List<SourceId> priority) {
         if (a.eliminated != b.eliminated) return a.eliminated ? 1 : -1;
         int diff = Double.compare(b.total, a.total);
+        if (diff != 0) return diff;
+        diff = Double.compare(b.identity, a.identity);
         if (diff != 0) return diff;
         diff = sourceRank(a.candidate.sourceId, priority)
                 - sourceRank(b.candidate.sourceId, priority);
@@ -1018,10 +1199,32 @@ public final class CatalogResolver {
         Points better = pair.get(0);
         Points seated = pair.get(1);
         if (better.eliminated != seated.eliminated) return !better.eliminated;
-        if (better.total != seated.total) return better.total > seated.total;
+        // A challenger from another source may not trade identity for polish: if its own record is
+        // weaker evidence that this is the track, no amount of formatting buys the seat.
+        if (crossSourceIdentityTooWeak(challenger, incumbent)) return false;
+        if (better.total >= seated.total + SWAP_MARGIN) return true;
+        // Near-equal totals keep the seat unless the owner listed the challenger's source earlier,
+        // which is a preference the owner stated rather than a quality claim the table made.
         List<SourceId> priority = effectivePriority(configuredOrder);
         return sourceRank(challenger.sourceId, priority)
                 < sourceRank(incumbent.sourceId, priority);
+    }
+
+    /**
+     * True when a challenger from another source carries materially weaker identity evidence than
+     * the seated winner, which refuses the swap before any total is compared.
+     *
+     * <p>Same-source candidates are never refused: they are variants of one provider's answer to the
+     * same identity question, and choosing between them is exactly what the points table is for.
+     */
+    static boolean crossSourceIdentityTooWeak(CatalogCandidate challenger, CatalogCandidate incumbent) {
+        if (challenger == null || incumbent == null) return false;
+        if (challenger.sourceId == incumbent.sourceId) return false;
+        double challengerIdentity = identityScore(challenger);
+        boolean finerTimeline = challenger.timingLevel != null && incumbent.timingLevel != null
+                && challenger.timingLevel.ordinal() < incumbent.timingLevel.ordinal();
+        if (finerTimeline && challengerIdentity >= IDENTITY_TIMING_UPGRADE_FLOOR) return false;
+        return challengerIdentity + SWAP_IDENTITY_SLACK < identityScore(incumbent);
     }
 
     /**

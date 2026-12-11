@@ -199,7 +199,8 @@ public class StoredValueRoundTripTest {
         assertRoundTrip(Settings.JAPANESE_READING_MODE, JapaneseReadingMode.class, "romaji_only",
                 "off", "furigana_only", "furigana_romaji", "romaji_only", "cycle");
         assertRoundTrip(Settings.CHINESE_MODE, ChineseMode.class, "pinyin",
-                "off", "pinyin", "jyutping", "pinyin-eza", "jyutping-eza", "cycle");
+                "off", "pinyin", "jyutping", "pinyin-eza", "jyutping-eza",
+                "auto", "auto-eza", "cycle");
         assertRoundTrip(Settings.CYRILLIC_MODE, CyrillicMode.class, "Russian",
                 "Off", "Russian", "Ukrainian", "cycle");
         assertRoundTrip(Settings.LAST_JAPANESE_CYCLE_MODE, LastJapaneseCycleMode.class,

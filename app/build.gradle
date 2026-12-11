@@ -94,17 +94,17 @@ android {
         applicationId "com.spotifyplusplus"
         minSdk 27
         targetSdk 35
-        versionCode 17
-        versionName "1.6.5"
+        versionCode 18
+        versionName "1.7.0"
         def diagnosticIntakeUrl = providers.gradleProperty("DIAGNOSTIC_INTAKE_URL")
                 .orElse("")
                 .get()
         buildConfigField "String", "DIAGNOSTIC_INTAKE_URL", "\"${diagnosticIntakeUrl}\""
         def modelPackUrl = providers.gradleProperty("LANGUAGE_MODEL_PACK_URL")
-            .orElse("https://github.com/amarinne/spicy-ex/releases/download/v1/spicyex-language-models-v1.zip")
+            .orElse("https://github.com/amarinne/spicy-ex/releases/download/v2/spicyex-language-models-v2.zip")
             .get()
         def modelPackSha256 = providers.gradleProperty("LANGUAGE_MODEL_PACK_SHA256")
-            .orElse("fab585db878657fb124e49722f4579aaeb994b902b1dbf288b4b17700f90eb37")
+            .orElse("05559ca728078eada8d60d525c041647e5bcc33db64ef900ad813f746881e8b2")
             .get()
         buildConfigField "String", "LANGUAGE_MODEL_PACK_URL", "\"${modelPackUrl}\""
         buildConfigField "String", "LANGUAGE_MODEL_PACK_SHA256", "\"${modelPackSha256}\""

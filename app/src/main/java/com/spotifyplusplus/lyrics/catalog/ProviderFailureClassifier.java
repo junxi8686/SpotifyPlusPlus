@@ -15,6 +15,11 @@ public final class ProviderFailureClassifier {
     private ProviderFailureClassifier() {
     }
 
+    /** The real response code, never a code extracted from exception text. */
+    public static ProviderStatus httpStatus(int statusCode) {
+        return statusCode == 404 ? ProviderStatus.NOT_FOUND : ProviderStatus.TRANSIENT_ERROR;
+    }
+
     public static ProviderStatus classify(SourceId source, String error) {
         if (error == null || error.trim().isEmpty()) return ProviderStatus.TRANSIENT_ERROR;
         String v = error.toLowerCase(Locale.ROOT);

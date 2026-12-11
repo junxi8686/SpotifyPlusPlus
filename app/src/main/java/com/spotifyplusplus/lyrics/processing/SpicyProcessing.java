@@ -47,6 +47,12 @@ public final class SpicyProcessing {
         if (trimmed.isEmpty() || trimmed.codePoints().noneMatch(Character::isLetter)
                 || isBlank(targetLang)) return false;
         targetLang = toIso2(targetLang);
+        // 目标语言就是这一行的语言：没有可翻译的内容。检测结果优先于源语言提示，因为一行一句
+        // 语言判断是检测层的职责，而提示可能来自整首歌或用户的旧设置。
+        String detectedIso2 = detection != null && detection.hasLanguage()
+                ? toIso2(detection.language) : null;
+        if (detectedIso2 != null && !isBlank(detectedIso2)
+                && detectedIso2.equalsIgnoreCase(targetLang)) return false;
         if (hasObviousNonTargetScript(trimmed, targetLang)) return true;
         if (detection != null && detection.hasLanguage()) {
             // Detector truth wins over the source hint: a hint can be wrong or stale, and the

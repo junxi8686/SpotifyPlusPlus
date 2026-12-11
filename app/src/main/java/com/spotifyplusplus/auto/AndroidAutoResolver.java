@@ -35,6 +35,7 @@ public final class AndroidAutoResolver {
         public Method dashboardDispatcher;
         public Method dashboardLayout, dashboardCardsRead;
         public Object navigationSuggestionCard;
+        public Field navigationSuggestionCardField;
         public Method mediaComposeEntry;
         public Method mediaArtwork;
         public Method mediaArtworkContent, mediaArtworkModifier, graphicsLayer;
@@ -43,6 +44,8 @@ public final class AndroidAutoResolver {
         public Method mediaContentSlot;
         public Method mediaTextContainer;
         public Object mediaTextAlignment, zeroMediaPadding;
+        public Field mediaTextAlignmentField;
+        public Constructor<?> mediaPaddingConstructor;
         public Method fillContentModifier, columnWeightModifier, mediaWrapHeightModifier;
         public Method currentScope;
         public Method invalidateScope;
@@ -53,6 +56,7 @@ public final class AndroidAutoResolver {
         public Method weatherModifierAll;
         public Object androidViewNoOp;
         public Object emptyModifier;
+        public Field androidViewNoOpField, emptyModifierField;
         public Method mediaModelDump;
         public Method mediaObservableRead;
         public Method[] mediaModelGetters = new Method[0];
@@ -69,6 +73,11 @@ public final class AndroidAutoResolver {
         public Class<?> mediaBadgeTextScope;
         public Method fullBadgePainter, fullBadgeDrawable, carIconRead, iconResourceId, iconResourcePackage;
         public Field fullBadgeIcon;
+        /** Composition slot tables replayable from the on-disk symbol cache. */
+        public Field[] compositionTables = new Field[0];
+        public Field compositionSlots;
+        /** True when this result was rehydrated from {@link AutoSymbolCache} without DexKit. */
+        public boolean fromCache;
         /** No field is exposed until its temperature semantics are proven. */
         public final Field temperatureObservable = null;
         public final Map<String, String> diagnostics = new LinkedHashMap<>();
@@ -78,10 +87,27 @@ public final class AndroidAutoResolver {
         public boolean expandedMediaMapped() { return mediaPlaybackUpdate != null; }
     }
 
-    public static synchronized Results resolve(String apk, ClassLoader loader, int temperatureId, int explicitId) {
+    public static Results resolve(String apk, ClassLoader loader, int temperatureId, int explicitId) {
+        return resolve(apk, loader, temperatureId, explicitId, null);
+    }
+
+    /**
+     * Cold start first, discovery second. A record written by a previous attachment rehydrates the
+     * exact reflection signatures before the host composes its first dashboard, which removes the
+     * startup race without trusting anything the cache cannot re-verify.
+     */
+    public static synchronized Results resolve(String apk, ClassLoader loader, int temperatureId,
+            int explicitId, File cacheFile) {
         File source = new File(apk);
-        String identity = apk + ":" + source.length() + ":" + source.lastModified() + ":" + temperatureId + ":" + explicitId;
+        String identity = AutoSymbolCache.apkIdentity(apk, temperatureId, explicitId);
         if (identity.equals(cachedIdentity) && loader == cachedLoader && cachedResults != null) return cachedResults;
+        Results cached = AutoSymbolCache.load(cacheFile, identity, loader);
+        if (cached != null) {
+            cachedIdentity = identity;
+            cachedLoader = loader;
+            cachedResults = cached;
+            return cached;
+        }
         Results result = new Results();
         try {
             System.loadLibrary("dexkit");
@@ -95,6 +121,8 @@ public final class AndroidAutoResolver {
                 catch (Throwable error) { result.diagnostics.put("mediaUnresolved", error.toString()); }
                 try { interop(dex, loader, result); }
                 catch (Throwable error) { result.diagnostics.put("interopUnresolved", error.toString()); }
+                try { compositionRecovery(dex, loader, result); }
+                catch (Throwable error) { result.diagnostics.put("compositionRecoveryUnresolved", error.toString()); }
                 try { weatherGeometry(dex, loader, result); }
                 catch (Throwable error) { result.diagnostics.put("weatherGeometryUnresolved", error.toString()); }
                 try { fullTemplate(dex, loader, result); }
@@ -113,6 +141,7 @@ public final class AndroidAutoResolver {
         cachedIdentity = identity;
         cachedLoader = loader;
         cachedResults = result;
+        AutoSymbolCache.save(cacheFile, identity, result);
         return result;
     }
 
@@ -200,11 +229,33 @@ public final class AndroidAutoResolver {
 
     private static void dashboardCards(DexKitBridge dex, ClassLoader loader, Results result) throws Exception {
         if (result.dashboardDispatcher == null) return;
-        MethodData layout = one("dashboardLayout", find(dex, MethodMatcher.create()
-                .usingStrings("earth_minimized_card").paramCount(9).returnType("void")));
         MethodData dispatcher = one("dashboardDispatcher", find(dex, MethodMatcher.create()
                 .declaredClass(result.dashboardDispatcher.getDeclaringClass().getName())
                 .name(result.dashboardDispatcher.getName()).paramCount(3)));
+        // Gearhead 18.1 wrapped the dashboard layout body inside a CompositionLocalProvider lambda.
+        // The nine-parameter layout is then declared by the dispatcher itself, so the owner check
+        // below still has to hold; older Gearhead keeps the body in a separate static method.
+        List<MethodData> directLayouts = find(dex, MethodMatcher.create()
+                .usingStrings("earth_minimized_card").paramCount(9).returnType("void"));
+        MethodData layout;
+        if (directLayouts.size() == 1 && directLayouts.get(0).getClassName().equals(dispatcher.getClassName())) {
+            layout = directLayouts.get(0);
+        } else {
+            MethodData layoutBody = one("dashboardLayoutBody", find(dex, MethodMatcher.create()
+                    .usingStrings("earth_minimized_card")));
+            Map<String, MethodData> layouts = new LinkedHashMap<>();
+            for (MethodData candidate : dispatcher.getDeclaredClass().getMethods()) {
+                if (!Modifier.isStatic(candidate.getModifiers()) || candidate.getParamCount() != 9
+                        || !"void".equals(candidate.getReturnTypeName())) continue;
+                for (MethodData call : candidate.getInvokes()) {
+                    if (call.isConstructor() && call.getClassName().equals(layoutBody.getClassName())) {
+                        layouts.put(candidate.getDescriptor(), candidate);
+                        break;
+                    }
+                }
+            }
+            layout = one("dashboardLayout", new ArrayList<>(layouts.values()));
+        }
         if (!layout.getClassName().equals(dispatcher.getClassName())
                 || !layout.getParamTypeNames().get(6).equals(dispatcher.getParamTypeNames().get(1)))
             throw new IllegalStateException("Dashboard layout owner changed");
@@ -263,6 +314,7 @@ public final class AndroidAutoResolver {
         result.dashboardLayout = reflective(layout, loader);
         result.dashboardCardsRead = reflective(read, loader);
         result.navigationSuggestionCard = card;
+        result.navigationSuggestionCardField = singleton;
         result.diagnostics.put("dashboardLayout", layout.getDescriptor());
         result.diagnostics.put("dashboardCardsRead", read.getDescriptor());
         result.diagnostics.put("navigationSuggestionCard", candidates.get(0).getDescriptor());
@@ -386,6 +438,8 @@ public final class AndroidAutoResolver {
         Constructor<?> padding = one("mediaPadding", paddingConstructors).getConstructorInstance(loader);
         padding.setAccessible(true);
         result.mediaTextAlignment = textAlignment;
+        result.mediaTextAlignmentField = alignment;
+        result.mediaPaddingConstructor = padding;
         result.zeroMediaPadding = padding.newInstance(0f, 0f, 0f, 0f);
         result.mediaTextContainer = reflective(container, loader);
         result.fillContentModifier = reflective(fill, loader);
@@ -495,13 +549,41 @@ public final class AndroidAutoResolver {
         Class<?> factory = reflected.getParameterTypes()[0], modifier = reflected.getParameterTypes()[1];
         for (Field field : reflected.getDeclaringClass().getDeclaredFields()) if (Modifier.isStatic(field.getModifiers()) && factory.equals(field.getType())) {
             field.setAccessible(true); result.androidViewNoOp = field.get(null);
+            if (result.androidViewNoOp != null) result.androidViewNoOpField = field;
         }
         for (Field field : modifier.getDeclaredFields()) if (Modifier.isStatic(field.getModifiers()) && modifier.isAssignableFrom(field.getType())) {
             field.setAccessible(true); result.emptyModifier = field.get(null);
+            if (result.emptyModifier != null) result.emptyModifierField = field;
         }
         if (result.androidViewNoOp == null || result.emptyModifier == null) throw new IllegalStateException("Interop defaults unresolved");
         result.androidViewEmitter = reflected;
         result.diagnostics.put("androidViewEmitter", emitter.getDescriptor());
+    }
+
+    /**
+     * Resolves the composition slot table so {@link AutoCompositionRecovery} can invalidate native
+     * scopes that composed before the hook was attached (module update, reconnect, Spotify restart).
+     */
+    private static void compositionRecovery(DexKitBridge dex, ClassLoader loader, Results result)
+            throws Exception {
+        if (result.currentScope == null) throw new IllegalStateException("Composer unresolved");
+        MethodData reader = one("compositionSlotReader", find(dex, MethodMatcher.create()
+                .usingStrings("Cannot read while a writer is pending").paramCount(0)));
+        Class<?> tableType = Class.forName(reader.getClassName(), false, loader);
+        if (!Iterable.class.isAssignableFrom(tableType)) throw new IllegalStateException("Slot table structure changed");
+        List<Field> arrays = new ArrayList<>(), tables = new ArrayList<>();
+        for (Field field : tableType.getDeclaredFields())
+            if (!Modifier.isStatic(field.getModifiers()) && field.getType() == Object[].class) arrays.add(field);
+        if (arrays.size() != 1) throw new IllegalStateException("Composition slots ambiguous");
+        for (Field field : result.currentScope.getDeclaringClass().getDeclaredFields())
+            if (!Modifier.isStatic(field.getModifiers()) && field.getType() == tableType) tables.add(field);
+        if (tables.isEmpty() || tables.size() > 2) throw new IllegalStateException("Composer tables ambiguous");
+        for (Field field : tables) field.setAccessible(true);
+        Field slots = arrays.get(0);
+        slots.setAccessible(true);
+        result.compositionTables = tables.toArray(new Field[0]);
+        result.compositionSlots = slots;
+        result.diagnostics.put("compositionSlotReader", reader.getDescriptor());
     }
 
     private static void weatherGeometry(DexKitBridge dex, ClassLoader loader, Results result) throws Exception {

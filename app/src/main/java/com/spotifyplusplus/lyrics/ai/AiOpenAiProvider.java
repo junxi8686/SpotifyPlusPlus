@@ -183,7 +183,27 @@ public final class AiOpenAiProvider implements AiProvider {
         body.add("response_format", responseFormat(shape));
         applyRoutedTraits(body, config);
         applyDeepSeekTraits(body, config);
+        applyCarriedReasoning(body, request, config);
         return body.toString();
+    }
+
+    /**
+     * The reasoning effort a self-supplied gateway was asked for, read from the request that
+     * carries it.
+     *
+     * <p>Only the custom choice reaches here with an effort: a routed gateway and DeepSeek already
+     * wrote theirs above, from their own configuration token, and sending a second, possibly
+     * different effort in the same body would be a contradiction the endpoint resolves for us.
+     */
+    private static void applyCarriedReasoning(JsonObject body, AiProviderRequest request,
+                                              AiProviderConfig config) {
+        if (request == null || isDeepSeek(config)) return;
+        if (!routedReasoningEffort(config).isEmpty()) return;
+        String effort = AiText.nz(request.reasoningEffort);
+        if (effort.isEmpty()) return;
+        JsonObject reasoning = new JsonObject();
+        reasoning.addProperty("effort", effort);
+        body.add("reasoning", reasoning);
     }
 
     /**

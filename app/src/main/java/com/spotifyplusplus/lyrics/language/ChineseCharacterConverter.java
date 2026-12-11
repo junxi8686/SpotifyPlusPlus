@@ -112,6 +112,25 @@ public final class ChineseCharacterConverter {
     }
 
     /**
+     * The Cantonese lookup form (revision 2, R1): the passage the Jyutping lexicon is read
+     * through, character for character.
+     *
+     * <p>Upstream converts Simplified input to Traditional without regional variants, because the
+     * lexicon ranks traditional readings (simplified 离 reads ci1, 離 reads lei4). This tree
+     * bundles only the Traditional-to-Simplified dictionaries ({@code TSCharacters},
+     * {@code TSPhrases} - see {@link ChineseCharacterForm}), so the Simplified-to-Traditional
+     * direction cannot be produced here and the source text is returned unchanged. Every caller
+     * already treats that as a valid answer: text that is Traditional is what the lexicon ranks
+     * first anyway, and the Jyutping walk falls back to the source code points when the lookup
+     * form would change the code-point count. When the second direction is bundled, only this
+     * method changes; its two callers stay as they are.
+     */
+    public static String cantoneseLookupForm(String text) {
+        if (text == null || text.isEmpty()) return text == null ? "" : text;
+        return text;
+    }
+
+    /**
      * Converts one text and returns the display text with its source-to-display boundary map.
      *
      * <p>Never null. {@link ChineseCharacterForm#ORIGINAL}, a null form, null text or empty text all

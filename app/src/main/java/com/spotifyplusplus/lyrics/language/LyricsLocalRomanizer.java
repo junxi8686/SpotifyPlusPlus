@@ -1,5 +1,6 @@
 package com.spotifyplusplus.lyrics.language;
 
+import com.spotifyplusplus.lyrics.SecondaryDisplayText;
 import com.spotifyplusplus.lyrics.AppliedLine;
 import com.spotifyplusplus.lyrics.LyricsDisplayMode;
 import com.spotifyplusplus.lyrics.LyricsDocument;
@@ -48,13 +49,26 @@ public final class LyricsLocalRomanizer {
             List<SpicyTextDetection.Script> scripts = scriptsFor(doc, fullText);
             if (doc != null && isChineseLine(doc, line)) {
                 if (opts == null || isBlank(opts.chineseMode)) return "";
+                // Auto reads as a concrete mode per document; resolution is per song, so it has
+                // to happen here rather than where the options were captured.
+                opts = opts.forDocument(doc);
                 // Chinese mode changes must discard the previous plan and segment output. Otherwise
                 // an aligned row can keep displaying the prior mode before fallback resolution runs.
                 line.japaneseReading = new SpicyJapaneseChineseProcessor.JapaneseReading("", "", new ArrayList<>());
                 line.readingRenderPlan = null;
                 line.romanizedText = "";
-                line.chineseMode = normalizeChineseMode(opts.chineseMode);
-                return SpicyJapaneseChineseProcessor.romanizeChineseLine(line.text, line.chineseMode, opts.chineseTones);
+                String selectedMode = opts.chineseMode
+                        + (opts.chineseOutputStyle == ChineseOutputStyle.EZA ? "-eza" : "");
+                line.chineseMode = normalizeChineseMode(selectedMode);
+                if (ZhuyinResolver.contains(line.text)) {
+                    List<ZhuyinResolver.Part> parts = SpicyJapaneseChineseProcessor.chineseReadingParts(
+                            line.text, line.chineseMode, opts.chineseTones, opts.chineseOutputStyle);
+                    String display = ZhuyinResolver.join(parts);
+                    line.readingRenderPlan = ReadingPlanFactory.zhuyin(line, parts);
+                    return display;
+                }
+                return SpicyJapaneseChineseProcessor.romanizeChineseLine(line.text, line.chineseMode,
+                        opts.chineseTones, opts.chineseOutputStyle);
             }
             if (doc != null && isJapaneseLine(doc, line)) {
                 line.chineseMode = "";
@@ -123,6 +137,7 @@ public final class LyricsLocalRomanizer {
             clearSegmentRomanization(line);
             return;
         }
+        opts = opts == null ? null : opts.forDocument(doc);
         List<SpicyTextDetection.Script> scripts = scriptsFor(doc, fullText);
         if (isJapaneseLine(doc, line)) {
             ArrayList<String> syllableTexts = new ArrayList<>();
@@ -139,7 +154,8 @@ public final class LyricsLocalRomanizer {
                     SyllableSegment seg = line.syllables.get(i);
                     if (seg == null || !isBlank(seg.romanizedText)) continue;
                     String local = localSyllables.get(i);
-                    seg.romanizedText = !isBlank(local) && !local.equals(seg.text) && !SpicyTextDetection.hasRomanizableScript(local)
+                    seg.romanizedText = !isBlank(local) && !SecondaryDisplayText.sameText(local, seg.text)
+                            && !SpicyTextDetection.hasRomanizableScript(local)
                             ? local : "";
                 }
                 return;
@@ -154,7 +170,8 @@ public final class LyricsLocalRomanizer {
             if (seg == null || isBlank(seg.text)) continue;
             if (!isBlank(seg.romanizedText)) continue;
             String local = romanizeText(opts, doc, seg.text, fullText, line.chineseMode, line.detection);
-            seg.romanizedText = !isBlank(local) && !local.equals(seg.text) && !SpicyTextDetection.hasRomanizableScript(local)
+            seg.romanizedText = !isBlank(local) && !SecondaryDisplayText.sameText(local, seg.text)
+                            && !SpicyTextDetection.hasRomanizableScript(local)
                     ? local : "";
         }
         if (!isBlank(line.romanizedText)) {
@@ -226,7 +243,8 @@ public final class LyricsLocalRomanizer {
             if ("zh".equals(language) && SpicyTextDetection.hasCjkIdeograph(text)) {
                 if (opts == null || isBlank(opts.chineseMode)) return "";
                 String mode = normalizeChineseMode(isBlank(lineChineseMode) ? opts.chineseMode : lineChineseMode);
-                return SpicyJapaneseChineseProcessor.romanizeChineseLine(text, mode, opts.chineseTones);
+                return SpicyJapaneseChineseProcessor.romanizeChineseLine(text, mode, opts.chineseTones,
+                        opts.chineseOutputStyle);
             }
             if ("ja".equals(language)) {
                 SpicyJapaneseChineseProcessor.JapaneseReading local =

@@ -259,6 +259,10 @@ public final class TrackMatchScorer {
         if (name.isEmpty() || target.isEmpty()) return null;
         if (name.equals(target)) return Tier.PERFECT;
 
+        // 日语标题：Spotify 给的是罗马字，目录里是假名或汉字。先按读音折算再比。
+        Tier japanese = JapaneseTitleReading.compare(name, target);
+        if (japanese != null) return japanese;
+
         name = name.replace("acoustic version", "acoustic");
         target = target.replace("acoustic version", "acoustic");
 

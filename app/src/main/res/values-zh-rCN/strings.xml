@@ -10,6 +10,7 @@
     <string name="settings_label_lyric_tap_seek_mode">点击歌词跳转</string>
     <string name="settings_label_lyric_stay_on_track_change">切歌时保持歌词界面</string>
     <string name="settings_label_lyric_auto_resume_follow">自动恢复歌词跟随</string>
+    <string name="settings_label_lyrics_prefetch_next_song">预取下一首</string>
     <string name="settings_label_lyric_sync_offset_ms">同步偏移</string>
     <string name="settings_label_lyrics_hyper_aod_lyrics_enabled">将歌词发布到 HyperGlow</string>
     <string name="settings_source_none_enabled">未启用任何来源</string>
@@ -135,6 +136,17 @@
     <string name="settings_option_cycle">点击循环</string>
     <string name="settings_option_pinyin">拼音</string>
     <string name="settings_option_jyutping">粤拼</string>
+    <string name="settings_option_lyrics_chinese_mode_auto">自动检测</string>
+    <string name="settings_option_lyrics_chinese_mode_auto_eza">自动检测 eza式</string>
+    <string name="settings_reading_cantonese">粤语</string>
+    <string name="settings_reading_chinese">中文</string>
+    <string name="settings_reading_close">关闭</string>
+    <string name="settings_reading_cyrillic">西里尔字母</string>
+    <string name="settings_reading_hidden">隐藏</string>
+    <string name="settings_reading_mandarin">普通话</string>
+    <string name="settings_reading_pack_required">需要语言包</string>
+    <string name="settings_reading_standard">标准</string>
+    <string name="settings_reading_style">读音样式</string>
     <string name="settings_option_rrstandard">标准韩语 RR</string>
     <string name="settings_option_wordtranslit">逐词转写</string>
     <string name="settings_option_rrpronunciation">按发音（RR）</string>
@@ -232,6 +244,10 @@
     <string name="settings_ai_key_absent">未设置</string>
     <string name="settings_ai_model">模型</string>
     <string name="settings_ai_model_absent">未选择</string>
+    <string name="settings_ai_model_search">搜索模型</string>
+    <string name="settings_ai_model_use">使用“%1$s”</string>
+    <string name="settings_ai_model_current">当前</string>
+    <string name="settings_ai_model_manual">手动输入模型 ID</string>
     <string name="settings_ai_action_set_key">设置 API 密钥</string>
     <string name="settings_ai_action_edit_key">修改 API 密钥</string>
     <string name="settings_ai_action_delete_key">删除 API 密钥</string>
@@ -327,6 +343,11 @@
     <string name="settings_option_ai_provider_openrouter">OpenRouter</string>
     <string name="settings_option_ai_provider_deepseek">DeepSeek</string>
     <string name="settings_label_ai_deepseek_reasoning">DeepSeek 推理</string>
+    <string name="settings_ai_reasoning">推理强度</string>
+    <string name="settings_ai_reasoning_off">关闭</string>
+    <string name="settings_ai_reasoning_low">低</string>
+    <string name="settings_ai_reasoning_medium">中</string>
+    <string name="settings_ai_reasoning_high">高</string>
     <string name="settings_option_ai_deepseek_reasoning_off">关闭</string>
     <string name="settings_option_ai_deepseek_reasoning_low">低</string>
     <string name="settings_option_ai_deepseek_reasoning_high">高</string>
@@ -355,6 +376,9 @@
     <string name="settings_section_android_auto">Android Auto</string>
     <string name="settings_label_auto_enabled">启用 Android Auto 歌词</string>
     <string name="settings_label_auto_secondary_text">副标题文本</string>
+    <string name="auto_feature_duet_view">对唱分栏</string>
+    <string name="auto_feature_word_animation">逐词动画</string>
+    <string name="auto_feature_symbol_cache">符号缓存预热</string>
     <string name="settings_label_lyrics_pip_album_art">显示专辑封面</string>
     <string name="settings_label_lyrics_karaoke_original_lyrics">卡拉 OK 版本显示原版歌词</string>
     <string name="settings_option_lyrics_source_selection_mode_auto">自动</string>
@@ -387,6 +411,10 @@
     <string name="source_picker_checking">检查中</string>
     <string name="source_picker_checked">来源已检查</string>
     <string name="source_picker_deleted">已删除保存的歌词</string>
+    <string name="source_picker_import">导入歌词…</string>
+    <string name="source_picker_import_detail">从本机选择一个 .ttml 文件</string>
+    <string name="source_picker_import_done">已导入歌词</string>
+    <string name="source_picker_import_failed">无法读取这个 TTML 文件</string>
     <string name="source_picker_failed">无法更新来源</string>
     <string name="source_picker_track_changed">曲目已切换</string>
     <string name="source_picker_reject_wrong_match">拒绝错误匹配</string>
@@ -602,10 +630,10 @@
     <string name="share_spotify_code">Spotify 码</string>
     <string name="share_code_unavailable">Spotify 码不可用</string>
     <string name="share_translation">翻译</string>
-    <string name="share_save">保存</string>
+    <string name="share_save">保存到相册</string>
     <string name="share_share">分享</string>
     <string name="share_full">这张卡片已放不下更多歌词行</string>
-    <string name="share_saved">已保存到 Pictures/SpicyEx</string>
+    <string name="share_saved">已保存到 Pictures/SpotifyPlus</string>
     <string name="share_save_failed">无法保存卡片</string>
     <string name="share_chooser">分享歌词</string>
     <string name="share_close">关闭</string>
@@ -870,4 +898,12 @@
     <string name="settings_option_metaballs">融球</string>
     <string name="settings_option_pulsing_border">脉动边框</string>
     <string name="settings_option_grain_gradient">颗粒渐变</string>
+    <string name="lyrics_translation_not_needed">不需要翻译</string>
+    <string name="settings_diagnostic_motion_style">动画风格</string>
+    <string name="settings_diagnostic_motion_load_lift">加载上浮</string>
+    <string name="settings_diagnostic_motion_apple_lift">Apple 上浮</string>
+    <string name="settings_diagnostic_motion_fade">淡化已唱过行</string>
+    <string name="settings_diagnostic_motion_slide">整行滑动</string>
+    <string name="settings_diagnostic_motion_enabled">系统动画</string>
+    <string name="source_picker_showing">正在显示 %1$s</string>
 </resources>

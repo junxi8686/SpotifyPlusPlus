@@ -25,7 +25,6 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import com.spotifyplusplus.diagnostics.DiagnosticReportingDialog;
 import com.spotifyplusplus.lyrics.cache.CacheClearKind;
 import com.spotifyplusplus.lyrics.cache.CacheStoragePolicy;
 import com.spotifyplusplus.lyrics.language.LanguageModelPack;
@@ -74,7 +73,7 @@ import java.util.Set;
  * layout stays visually stable unless device screenshots verify a change.
  */
 public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs.Host,
-        SourceOrderEditor.Host {
+        SourceOrderEditor.Host, ReadingSettingsPage.Host {
     // Static: survives panel re-opens within the process, so the panel never re-opens fully collapsed.
     private static final Set<String> expandedSections = new java.util.HashSet<>();
 
@@ -489,7 +488,21 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
             downloadLanguageModelsRow(content);
             return;
         }
+        if ("chinese_reading_page".equals(id)) {
+            chineseReadingRow(content, entry);
+            return;
+        }
         throw new IllegalStateException("No panel renderer for composite " + id);
+    }
+
+    /**
+     * The Chinese reading row: a selector whose target is the reading page, where the language,
+     * its spelling style and the tone switch share the one stored label.
+     */
+    private void chineseReadingRow(LinearLayout content, ControlSpec entry) {
+        if (!(entry.setting instanceof Settings.StringSetting)) return;
+        Settings.StringSetting setting = (Settings.StringSetting) entry.setting;
+        rows.pageRow(content, setting, null, () -> ReadingSettingsPage.open(this, context));
     }
 
     /**
@@ -1078,9 +1091,6 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
     // --- Diagnostics card ---
 
     private void renderActions(LinearLayout content) {
-        rows.actionRow(content, Kind.BUG,
-                DiagnosticReportingDialog.reportProblemLabel(context, store),
-                v -> DiagnosticReportingDialog.show(context, store));
         rows.actionRow(content, null,
                 uiStrings.get("settings_action_resync_timing", "Reset lyrics sync"),
                 v -> {
@@ -1179,6 +1189,20 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
                 s.typeChosen);
         rows.infoRow(content, uiStrings.get("settings_diagnostic_cache_write", "Cache write"),
                 yesNo(s.cacheWrite));
+        // Motion readout: what the render path actually receives, not what the panel shows.
+        rows.infoRow(content, uiStrings.get("settings_diagnostic_motion_style", "Animation style"),
+                store.get(Settings.ANIMATION_STYLE, com.spotifyplusplus.settings.values.AnimationStyle.class)
+                        .storedLabel());
+        rows.infoRow(content, uiStrings.get("settings_diagnostic_motion_load_lift", "Load lift"),
+                yesNo(Boolean.TRUE.equals(store.get(Settings.LOAD_LIFT_ANIMATION))));
+        rows.infoRow(content, uiStrings.get("settings_diagnostic_motion_apple_lift", "Apple lift"),
+                yesNo(Boolean.TRUE.equals(store.get(Settings.APPLE_LIFT))));
+        rows.infoRow(content, uiStrings.get("settings_diagnostic_motion_fade", "Fade passed lines"),
+                yesNo(Boolean.TRUE.equals(store.get(Settings.APPLE_FADE_PASSED_LINES))));
+        rows.infoRow(content, uiStrings.get("settings_diagnostic_motion_slide", "Line slide"),
+                yesNo(Boolean.TRUE.equals(store.get(Settings.LINE_SLIDE_ANIMATION))));
+        rows.infoRow(content, uiStrings.get("settings_diagnostic_motion_enabled", "System animations"),
+                yesNo(com.spotifyplusplus.ui.Motion.animationsEnabled()));
     }
 
     // --- AI rows adapter ---
@@ -1239,7 +1263,7 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
     private void openGithub() {
         try {
             Intent intent = new Intent(Intent.ACTION_VIEW,
-                    Uri.parse("https://github.com/amarinne/spicy-ex"));
+                    Uri.parse(com.spotifyplusplus.BuildStamp.PROJECT_URL));
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             context.startActivity(intent);
         } catch (Throwable ignored) {
@@ -1307,6 +1331,22 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
             uiStrings = UiLanguage.strings(context, value);
             if (panelTitle != null) panelTitle.setText(uiStrings.appName());
         }
+    }
+
+    // --- ReadingSettingsPage.Host ---
+
+    /**
+     * The reading page writes through the same writer as every row. The section rebuild follows
+     * the write, so the row behind the page already shows the new reading when it closes.
+     */
+    @Override public void writeReading(Settings.StringSetting setting, String value) {
+        writer.put(setting, value);
+        onSettingChanged(setting);
+    }
+
+    @Override public void writeReading(Settings.Setting<Boolean> setting, boolean value) {
+        writer.put(setting, value);
+        onSettingChanged(setting);
     }
 
     @Override public void afterSettingChosen(Settings.Setting<?> setting) {

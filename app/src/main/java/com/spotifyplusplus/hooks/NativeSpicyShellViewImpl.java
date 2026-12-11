@@ -2776,7 +2776,8 @@ final class NativeSpicyShellViewImpl extends FrameLayout {
             if (document == null || document.lines.isEmpty()) return;
             SpotifyTrack current = host.getCurrentTrackSafely();
             if (current == null || current.uri == null || current.uri.isEmpty()) return;
-            LyricsSourcePickerDialog.show(activity, host, uiStrings(), status::setText);
+            LyricsSourcePickerDialog.show(activity, host, uiStrings(), status::setText,
+                    document == null ? "" : document.provider);
         } catch (Throwable t) {
             XpLog.log(TAG + " source picker open failed: " + t);
         }
@@ -4895,6 +4896,21 @@ final class NativeSpicyShellViewImpl extends FrameLayout {
 
     // Re-read renderer settings immediately after the in-Spotify panel closes (the periodic poll
     // would also catch them, but this resumes the paused background without delay).
+    /**
+     * True when this document's own language is already the translation target, which is the case
+     * a Chinese listener hits by leaving the target on Chinese: asking for a Chinese reading of a
+     * Chinese line is not a translation, and the button says so instead of toggling an empty layer.
+     */
+    private boolean translationTargetIsTheLyricsLanguage() {
+        if (renderConfig == null || document == null) return false;
+        String target = com.spotifyplusplus.lyrics.processing.SpicyProcessing
+                .toIso2(renderConfig.translationTarget);
+        String source = com.spotifyplusplus.lyrics.processing.SpicyProcessing
+                .toIso2(document.language);
+        if (target == null || source == null) return false;
+        return !target.isEmpty() && target.equalsIgnoreCase(source);
+    }
+
     private void onSettingsClosed() {
         try {
             applyRenderConfigChanges("settings closed", true);
@@ -4912,6 +4928,12 @@ final class NativeSpicyShellViewImpl extends FrameLayout {
      */
     private void onTranslationTapped() {
         if (renderConfig != null && !renderConfig.translationEnabled) return;
+        if (translationTargetIsTheLyricsLanguage()) {
+            android.widget.Toast.makeText(activity,
+                    uiText("lyrics_translation_not_needed", "No translation needed"),
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (translationFailedNow()) {
             retryTranslation();
             return;
@@ -6051,8 +6073,9 @@ final class NativeSpicyShellViewImpl extends FrameLayout {
             switch (scripts.get(0)) {
                 case JAPANESE: return "あ";
                 case CHINESE:
-                    return SpotifyPlusConfig.CHINESE_MODE_JYUTPING.equals(
-                            LyricsShellSettings.normalizeChineseMode(chineseMode())) ? "粤" : "拼";
+                    // The eza spelling keeps the same language, so the suffix must not flip the glyph.
+                    return LyricsShellSettings.normalizeChineseMode(chineseMode())
+                            .startsWith(SpotifyPlusConfig.CHINESE_MODE_JYUTPING) ? "粤" : "拼";
                 case KOREAN: return "한";
                 case CYRILLIC: return "Я";
                 case GREEK: return "Ω";
@@ -6234,4 +6257,3 @@ final class NativeSpicyShellViewImpl extends FrameLayout {
         updateToggleSpinners();
     }
 }
-

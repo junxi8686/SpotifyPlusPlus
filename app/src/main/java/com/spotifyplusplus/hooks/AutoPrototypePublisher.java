@@ -191,6 +191,19 @@ final class AutoPrototypePublisher implements LyricsSessionManager.Listener {
         int index = AutoLyricPresentation.rowAt(document, s.positionMs);
         AppliedLine line = index < 0 ? null : document.appliedLines.get(index);
         encodeRow(b, line, index);
+        // Duet policy: a background or long-overlapping lead line joins the primary row as its
+        // companion. The companion travels as one nested row bundle and is rendered in a second
+        // column, so both columns animate their own word timing.
+        int duetIndex = document == null ? -1
+                : com.spotifyplusplus.auto.AutoDuetLayout.concurrentRowAt(
+                        document.appliedLines, index, s.positionMs);
+        if (duetIndex >= 0) {
+            Bundle duet = new Bundle();
+            encodeRow(duet, document.appliedLines.get(duetIndex), duetIndex);
+            duet.putBoolean("vocalActive", AutoLyricPresentation.vocalActiveAt(document, s.positionMs));
+            duet.putString("presentation", AutoLyricPresentation.mode(document, duetIndex));
+            b.putBundle("duet", duet);
+        }
         b.putBoolean("vocalActive", AutoLyricPresentation.vocalActiveAt(document, s.positionMs));
         b.putString("presentation", AutoLyricPresentation.mode(document, index));
         if (document != null) {
@@ -204,6 +217,17 @@ final class AutoPrototypePublisher implements LyricsSessionManager.Listener {
                     encodeRow(next, document.appliedLines.get(nextIndex), nextIndex);
                     next.putBoolean("vocalActive", AutoLyricPresentation.vocalActiveAt(document, nextAt));
                     next.putString("presentation", AutoLyricPresentation.mode(document, nextIndex));
+                    int nextDuet = com.spotifyplusplus.auto.AutoDuetLayout.concurrentRowAt(
+                            document.appliedLines, nextIndex, nextAt);
+                    if (nextDuet >= 0) {
+                        Bundle duet = new Bundle();
+                        encodeRow(duet, document.appliedLines.get(nextDuet), nextDuet);
+                        duet.putBoolean("vocalActive",
+                                AutoLyricPresentation.vocalActiveAt(document, nextAt));
+                        duet.putString("presentation",
+                                AutoLyricPresentation.mode(document, nextDuet));
+                        next.putBundle("duet", duet);
+                    }
                     b.putBundle("next", next); b.putLong("nextAtMs", nextAt);
                 }
             }

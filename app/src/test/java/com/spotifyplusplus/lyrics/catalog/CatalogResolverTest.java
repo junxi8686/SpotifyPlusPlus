@@ -238,9 +238,9 @@ public class CatalogResolverTest {
     /**
      * The arithmetic the owner changed, as the pair it is about: a tier of lyric granularity is
      * worth two points and an exact id is worth two, so an exact-id line-timed row and a
-     * search-found word-timed row now arrive level where three points of exactness won it by one.
-     * What separates them when the timelines differ is the duration component - the granularity is
-     * no longer swamped.
+     * search-found word-timed row are level on those two components where three points of exactness
+     * won it by one. What is left between them is the script grade, which is paid by identity: an
+     * exact id takes all five and a search takes three.
      */
     @Test
     public void anExactIdCannotBridgeTheGapBetweenTheTimingTiers() {
@@ -253,9 +253,15 @@ public class CatalogResolverTest {
         assertEquals("two points of granularity against two points of exactness",
                 CatalogResolver.timingPoints(TimingLevel.WORD) - CatalogResolver.timingPoints(TimingLevel.LINE),
                 CatalogResolver.POINTS_MATCH_EXACT);
-        assertEquals("so the pair is level, where three points of exactness took it by one",
-                level.get(0).total, level.get(1).total, 0.0001d);
-        assertEquals("and level rows fall through to the order, which holds SpicyLyrics.org first",
+        assertEquals("the exact-id row takes the whole script grade: two fill and two exact, five"
+                        + " script, three duration and one completeness",
+                13.0d, level.get(0).total, 0.0001d);
+        assertEquals("while the search row's script is five at sixty per cent: 4 + 3 + 3 + 1",
+                11.0d, level.get(1).total, 0.0001d);
+        assertEquals("so the identity discount is what separates them, by exactly two points",
+                2.0d, level.get(0).total - level.get(1).total, 0.0001d);
+        assertEquals("and the exact-id row is seated, on a fixed list that also holds"
+                        + " SpicyLyrics.org first",
                 exactLine.candidateId,
                 CatalogResolver.resolve(Arrays.asList(searchedWord, exactLine), null, null)
                         .winner.candidateId);
@@ -267,8 +273,12 @@ public class CatalogResolverTest {
         CatalogCandidate fartherLine = row(SourceId.SPICY_ORG, MatchMethod.EXACT_SPOTIFY_ID,
                 TimingLevel.LINE, SIMPLIFIED, 0d, true, -6000L);
         List<Points> decided = CatalogResolver.points(Arrays.asList(closerWord, fartherLine));
-        assertEquals("the word-timed row is a point ahead on the closer timeline",
-                decided.get(1).total + 1, decided.get(0).total, 0.0001d);
+        assertEquals("the word-timed row keeps every component it earns, its timeline inside the"
+                        + " full-confidence band", 11.0d, decided.get(0).total, 0.0001d);
+        assertEquals("while the line-timed row is six seconds out: nine tenths on the total and one"
+                        + " duration rank down", 9.0d, decided.get(1).total, 0.0001d);
+        assertEquals("so the closer timeline is two points ahead", 2.0d,
+                decided.get(0).total - decided.get(1).total, 0.0001d);
         assertEquals("and takes the seat", closerWord.candidateId,
                 CatalogResolver.resolve(Arrays.asList(fartherLine, closerWord), null, null)
                         .winner.candidateId);
@@ -322,14 +332,20 @@ public class CatalogResolverTest {
                         && duration[2] != duration[3]);
 
         List<Points> scored = CatalogResolver.points(round);
-        assertEquals("netease: line 2, script 5, duration 3, complete 1, exact 2, own language 3",
-                16.0d, scored.get(0).total, 0.0001d);
-        assertEquals("lrclib: the same, one duration rank down", 15.0d, scored.get(1).total, 0.0001d);
-        assertEquals("spotify_native: the same rank, but its exact match is exempt",
-                12.0d, scored.get(2).total, 0.0001d);
-        assertEquals("qq's word-level fill earns back what its duration rank costs it",
-                15.0d, scored.get(3).total, 0.0001d);
-        assertEquals(15.0d, scored.get(4).total, 0.0001d);
+        // Every row here ends 24 to 39 seconds from the recording, so every one of them pays the
+        // far-timeline factor of 0.6 on the whole total - and every one of them is an exact Spotify
+        // id whose measured length is a tenth of the evidence, so the script grade is five at sixty
+        // per cent, which is three.
+        assertEquals("netease: (line 2 + script 3 + duration 3 + complete 1 + exact 2 + own"
+                        + " language 3) x 0.6",
+                8.4d, scored.get(0).total, 0.0001d);
+        assertEquals("lrclib: the same, one duration rank down: 13 x 0.6",
+                7.8d, scored.get(1).total, 0.0001d);
+        assertEquals("spotify_native: the same rank, but its exact match is exempt: 10 x 0.6",
+                6.0d, scored.get(2).total, 0.0001d);
+        assertEquals("qq's word-level fill earns back what its duration rank costs it: 13 x 0.6",
+                7.8d, scored.get(3).total, 0.0001d);
+        assertEquals(7.8d, scored.get(4).total, 0.0001d);
         for (int i = 1; i < scored.size(); i++) {
             final int index = i;
             assertTrue("the closest source scores strictly highest, not level with " + i,
@@ -345,8 +361,10 @@ public class CatalogResolverTest {
         // The shape, on a round whose deltas straddle the retired thresholds: the closest row takes
         // the maximum whatever its absolute delta is, the next one less, and rows tied on distance
         // share the better value so the assignment cannot depend on arrival order. Every row holds
-        // the same timing, script, translation, completeness and match - all four are sources whose
-        // exact matches are evidence - so the duration component is the only thing between them.
+        // the same timing, translation, completeness and match - all five are sources whose exact
+        // matches are evidence - so the delta decides both what is left between them: the duration
+        // rank, and the two factors the delta also drives (the script grade's identity discount and
+        // the far-timeline factor on the whole total).
         List<CatalogCandidate> round = Arrays.asList(
                 row(SourceId.AMLL, TimingLevel.LINE, SIMPLIFIED, 0d, true, 968L),
                 row(SourceId.SPICY_ORG, TimingLevel.LINE, SIMPLIFIED, 0d, true, -7309L),
@@ -365,12 +383,15 @@ public class CatalogResolverTest {
                 Arrays.toString(sorted(CatalogResolver.durationPoints(reversed(round)))));
 
         List<Points> scored = CatalogResolver.points(round);
-        assertEquals("thirteen points of everything else, and the rank on top",
+        assertEquals("the closest row is the only one inside a second, so it is the only one whose"
+                        + " script grade is the whole five: twelve of everything else plus the rank",
                 13.0d, scored.get(0).total, 0.0001d);
-        assertEquals(12.0d, scored.get(1).total, 0.0001d);
-        assertEquals(12.0d, scored.get(2).total, 0.0001d);
-        assertEquals(11.0d, scored.get(3).total, 0.0001d);
-        assertEquals(10.0d, scored.get(4).total, 0.0001d);
+        assertEquals("7.3 s out is nine tenths on the total and three on the script grade: 10 x 0.9",
+                9.0d, scored.get(1).total, 0.0001d);
+        assertEquals(9.0d, scored.get(2).total, 0.0001d);
+        assertEquals("25 s out is six tenths on the total: 9 x 0.6", 5.4d, scored.get(3).total,
+                0.0001d);
+        assertEquals("and the furthest is 8 x 0.6", 4.8d, scored.get(4).total, 0.0001d);
         assertEquals("and the ranked list is the same round's order",
                 Arrays.asList(round.get(0).candidateId, round.get(1).candidateId,
                         round.get(2).candidateId, round.get(3).candidateId, round.get(4).candidateId),
@@ -773,9 +794,10 @@ public class CatalogResolverTest {
 
         assertEquals(CatalogResolver.MAX_SCORE,
                 CatalogResolver.points(Arrays.asList(track, perfect)).get(1).total, 0.0001d);
-        assertEquals("a document at the limit has lost the graded duration component, the closest"
-                        + " rank being the one thing elimination removes it from",
-                CatalogResolver.MAX_SCORE - 3,
+        assertEquals("a document at the limit has lost the graded duration component - and, being"
+                        + " exactly ten seconds out, the whole five of script becomes three and the"
+                        + " total pays nine tenths: 4 + 3 + 2 + 0 + 1 + 2 + 3 = 15, times 0.9",
+                13.5d,
                 CatalogResolver.points(Arrays.asList(track, atLimit)).get(1).total, 0.0001d);
         assertTrue("and it is eliminated", CatalogResolver.eliminated(atLimit));
         assertFalse("one millisecond short of the limit is not",
@@ -813,8 +835,11 @@ public class CatalogResolverTest {
         List<Points> pair = CatalogResolver.points(Arrays.asList(early, closer));
         assertEquals("beside a closer timeline it drops to two", 2, pair.get(0).duration);
         assertEquals("which the closer one takes", 3, pair.get(1).duration);
-        assertEquals("so it forgoes one point and keeps every other component",
-                pair.get(1).total - 1, pair.get(0).total, 0.0001d);
+        assertEquals("so it forgoes that rank, the identity discount on its script grade and the"
+                        + " far-timeline factor on the whole total: 14 x 0.6",
+                8.4d, pair.get(0).total, 0.0001d);
+        assertEquals("while the closer row ends inside a second of the recording: 17 x 1.0",
+                17.0d, pair.get(1).total, 0.0001d);
         assertEquals("and the closer row is seated", closer.candidateId,
                 CatalogResolver.resolve(Arrays.asList(early, closer), null, null).winner.candidateId);
     }
@@ -1042,21 +1067,26 @@ public class CatalogResolverTest {
 
     @Test
     public void theWorkedExampleScoresSpicyNineQqFifteenAndNeteaseSeventeen() {
+        // The name keeps the figure the round scored before the script grade was paid by identity
+        // and before the total took the far-timeline factor; SpicyLyrics.org's row reads 8.1 now,
+        // because it is the round's only row outside five seconds.
+        //
         // Scored as the one round they are three candidates of, because the duration component is
         // assigned within a round: the two rows that end on the recording's end share the closest
         // rank, and the one 7.3 seconds short takes two.
-        //   spicy_org 4 fill + 0 script + 0.00 trans + 2 duration + 1 complete + 2 exact  =  9.
+        //   spicy_org 4 fill + 0 script + 0.00 trans + 2 duration + 1 complete + 2 exact  =  9 x 0.9.
         //   qq        4 fill + 5 script + 0.00 trans + 3 duration + 1 complete + 2 exact  = 15.
         //   netease   4 fill + 5 script + 2.00 trans + 3 duration + 1 complete + 2 exact  = 17.
         // The script grade and the duration rank separate QQ from SpicyLyrics.org, and the
-        // translation separates NetEase from QQ: 9, 15, 17.
+        // translation separates NetEase from QQ: 8.1, 15, 17.
         CatalogCandidate spicy = row(SourceId.SPICY_ORG, TimingLevel.WORD, TRADITIONAL, 0d, true,
                 -7309L);
         CatalogCandidate qq = row(SourceId.QQ, TimingLevel.WORD, SIMPLIFIED, 0d, true, 0L);
         CatalogCandidate netease = row(SourceId.NETEASE, TimingLevel.WORD, SIMPLIFIED, 1.0d, true, 0L);
         List<Points> scored = CatalogResolver.points(Arrays.asList(spicy, qq, netease));
 
-        assertEquals(9.0d, scored.get(0).total, 0.0001d);
+        assertEquals("spicy: 9 of components, nine tenths of them because its timeline is 7.3 s out",
+                8.1d, scored.get(0).total, 0.0001d);
         assertEquals(15.0d, scored.get(1).total, 0.0001d);
         assertEquals(17.0d, scored.get(2).total, 0.0001d);
 
@@ -1085,15 +1115,16 @@ public class CatalogResolverTest {
      * <p>Every row is within 6.8 seconds of the recording's end, so the graded duration component
      * separates them cleanly: ranked by distance they take 3, 2, 1, 0, 0. The seat is NetEase's on
      * content - word-level timing, text with no Traditional-only character, a complete translation
-     * and the closest timeline - and it wins by five points, so the tie-break is not part of the
+     * and the closest timeline - and it wins by six points, so the tie-break is not part of the
      * outcome. What the round exists to show is the other end of the table: Spotify native's row is
      * line-timed and 29% Traditional, and its exact Spotify id match earns it nothing, because that
      * provider indexes by that id and cannot return anything else. It used to sit second on that
      * alone; it now sits second from the bottom.
      *
-     * <p>Script is five for the two Simplified rows and one for the three Traditional ones, whose
-     * measured 28.77-29.05% the fixture's 18.18% sample reads identically - both sit in the band above
-     * a tenth and below a third. The two zero cases of the component are pinned separately in
+     * <p>Script is paid by identity, so the two Simplified rows take three of the five - they were
+     * found by search, and a search match's identity is 50 of 100 - while the three Traditional ones
+     * take nothing, whatever their own identity: a sample with no Simplified variant character in it
+     * is the bottom of the scale. The two zero cases of the component are pinned separately in
      * {@link #aSampleWithoutHanCharactersPaysNothingWhateverItsShare()} and
      * {@link #anAllScriptNeutralHanDocumentTakesTheFullSimplifiedMaximum()}, and the language gate in
      * {@link #aJapaneseOrKoreanSampleScoresNothingHoweverSimplifiedItsKanjiLook()}.
@@ -1114,20 +1145,22 @@ public class CatalogResolverTest {
         // the third; the winner is decided on content alone:
         //
         // <pre>
-        // netease         4 fill + 5 script + 2.00 trans + 3 dur + 1 complete + 0 search + 3 lang = 18
-        // qq              4 fill + 5 script + 0.00 trans + 0 dur + 1 complete + 0 search + 3 lang = 13
-        // spicy_org       2 fill + 0 script + 0.00 trans + 1 dur + 1 complete + 2 exact  + 3 lang =  9
-        // spotify_native  2 fill + 0 script + 0.00 trans + 2 dur + 1 complete + 0 exempt + 3 lang =  8
-        // lrclib          2 fill + 0 script + 0.00 trans + 0 dur + 1 complete + 0 search + 3 lang =  6
+        // netease         4 fill + 3 script + 2.00 trans + 3 dur + 1 complete + 0 search + 3 lang = 16 x 1.0
+        // qq              4 fill + 3 script + 0.00 trans + 0 dur + 1 complete + 0 search + 3 lang = 11 x 0.9
+        // spicy_org       2 fill + 0 script + 0.00 trans + 1 dur + 1 complete + 2 exact  + 3 lang =  9 x 0.9
+        // spotify_native  2 fill + 0 script + 0.00 trans + 2 dur + 1 complete + 0 exempt + 3 lang =  8 x 1.0
+        // lrclib          2 fill + 0 script + 0.00 trans + 0 dur + 1 complete + 0 search + 3 lang =  6 x 0.9
         // </pre>
         //
-        // Two things this round exists to pin. NetEase wins by five points, so the seat does not
+        // Two things this round exists to pin. NetEase wins by six points, so the seat does not
         // depend on the tie-break; and Spotify native - the row whose exact match used to carry it -
         // sits second from the bottom, because its exact match earns nothing while its Traditional,
         // line-timed document earns nothing on script or fill either. The three Traditional rows take
         // no script points here because the fixture's sample is purely Traditional, which is the
         // bottom of the new scale; the round's own rows measured 28.8-29.1% Traditional, and what
-        // their Simplified shares are is what the {@code simp=} field is for.
+        // their Simplified shares are is what the {@code simp=} field is for. The x 1.0 / x 0.9
+        // column is the far-timeline factor on the whole total: only rows within five seconds of the
+        // recording's end keep it whole.
         CatalogCandidate netease = row(SourceId.NETEASE, MatchMethod.STRONG_SEARCH, TimingLevel.WORD,
                 SIMPLIFIED, 1.0d, true, -3L);
         CatalogCandidate spotifyNative = row(SourceId.SPOTIFY_NATIVE, MatchMethod.EXACT_SPOTIFY_ID,
@@ -1141,10 +1174,12 @@ public class CatalogResolverTest {
         List<CatalogCandidate> round = Arrays.asList(netease, spotifyNative, spicy, qq, lrclib);
         List<Points> scored = CatalogResolver.points(round);
 
-        assertEquals("netease: word-timed, Simplified, translated, closest timeline, and the track's own language: 18",
-                18.0d, scored.get(0).total, 0.0001d);
+        assertEquals("netease: word-timed, Simplified, translated, closest timeline, and the track's"
+                        + " own language: 16, and it is inside the full-confidence band so 16 stays",
+                16.0d, scored.get(0).total, 0.0001d);
         assertEquals(4, scored.get(0).timing);
-        assertEquals(CatalogResolver.POINTS_SIMPLIFIED_MAX, scored.get(0).script);
+        assertEquals("five of script at the sixty per cent a search match's identity is worth",
+                3, scored.get(0).script);
         assertEquals(2.0d, scored.get(0).translation, 0.0001d);
         assertEquals(3, scored.get(0).duration);
         assertEquals(1, scored.get(0).complete);
@@ -1160,25 +1195,26 @@ public class CatalogResolverTest {
         assertEquals("its exact match is worth nothing, because it owns the id", 0,
                 scored.get(1).match);
 
-        assertEquals("spicy_org: layer below, but its exact match is real work, same language: 9",
-                9.0d, scored.get(2).total, 0.0001d);
+        assertEquals("spicy_org: layer below, but its exact match is real work, same language: 9 at"
+                        + " nine tenths, because it is 5.9 s out", 8.1d, scored.get(2).total,
+                0.0001d);
         assertEquals(2, scored.get(2).timing);
         assertEquals(0, scored.get(2).script);
         assertEquals(1, scored.get(2).duration);
         assertEquals(2, scored.get(2).match);
 
-        assertEquals("qq: word-timed and Simplified, but six seconds short of a rank: 13",
-                13.0d, scored.get(3).total, 0.0001d);
+        assertEquals("qq: word-timed and Simplified, but six seconds short of a rank, and nine"
+                        + " tenths on the total: 11 x 0.9", 9.9d, scored.get(3).total, 0.0001d);
         assertEquals(4, scored.get(3).timing);
-        assertEquals(CatalogResolver.POINTS_SIMPLIFIED_MAX, scored.get(3).script);
+        assertEquals("and the same three of script NetEase gets", 3, scored.get(3).script);
         assertEquals(0, scored.get(3).duration);
         assertEquals(0, scored.get(3).match);
 
-        assertEquals("lrclib: the same document shape as the two above, furthest away: 6",
-                6.0d, scored.get(4).total, 0.0001d);
+        assertEquals("lrclib: the same document shape as the two above, furthest away: 6 x 0.9",
+                5.4d, scored.get(4).total, 0.0001d);
 
-        assertEquals("the winner's margin is five points, so the tie-break is not in it",
-                5.0d, scored.get(0).total - scored.get(3).total, 0.0001d);
+        assertEquals("the winner's margin is six points, so the tie-break is not in it",
+                6.1d, scored.get(0).total - scored.get(3).total, 0.0001d);
         assertTrue("and Spotify native is second from the bottom, not second",
                 scored.get(1).total < scored.get(2).total
                         && scored.get(1).total < scored.get(3).total);
@@ -1200,14 +1236,15 @@ public class CatalogResolverTest {
                 CatalogResolver.resolve(round, null, OWNER_ORDER).winner.candidateId);
 
         // The trace recorded no translation coverage for this round. The seat does not depend on it:
-        // without NetEase's measured translation the round reads 13 against QQ's 10, still a clear win.
+        // without NetEase's measured translation the round reads 14 against QQ's 9.9, still a clear
+        // win.
         List<Points> untranslated = CatalogResolver.points(Arrays.asList(
                 row(SourceId.NETEASE, MatchMethod.STRONG_SEARCH, TimingLevel.WORD, SIMPLIFIED, 0d,
                         true, -3L),
                 spotifyNative, spicy, qq, lrclib));
-        assertEquals("with no translation at all NetEase still leads", 16.0d,
+        assertEquals("with no translation at all NetEase still leads", 14.0d,
                 untranslated.get(0).total, 0.0001d);
-        assertEquals("by three points, not by a tie-break", 3.0d,
+        assertEquals("by four points, not by a tie-break", 4.1d,
                 untranslated.get(0).total - untranslated.get(3).total, 0.0001d);
     }
 
@@ -1235,17 +1272,17 @@ public class CatalogResolverTest {
         String body = CatalogResolver.traceBody(rows, priority);
 
         assertTrue("the trace names the source and its components: " + body,
-                body.startsWith("netease[STRONG_SEARCH order=6 timing=WORD(+4) script=+5"
+                body.startsWith("netease[STRONG_SEARCH order=6 timing=WORD(+4) script=+3"
                         + " trad=0.00% simp=100.00% lang=zh fam=fam:zh langsrc=tier1-absent+tier2 trackfam=fam:zh langmatch=+3 trans=+2.00 dur=+3 complete=+1 match=+0"
-                        + " dt=-3 eliminated=0 score=18.00]"));
+                        + " dt=-3 eliminated=0 score=16.00]"));
         assertTrue("the Simplified row six seconds short shows a lower duration rank: " + body,
-                body.contains("qq[STRONG_SEARCH order=5 timing=WORD(+4) script=+5"
+                body.contains("qq[STRONG_SEARCH order=5 timing=WORD(+4) script=+3"
                         + " trad=0.00% simp=100.00% lang=zh fam=fam:zh langsrc=tier1-absent+tier2 trackfam=fam:zh langmatch=+3 trans=+0.00 dur=+0 complete=+1 match=+0"
-                        + " dt=-6438 eliminated=0 score=13.00]"));
+                        + " dt=-6438 eliminated=0 score=9.90]"));
         assertTrue("an exact match on a source that resolved the id is paid two: " + body,
                 body.contains("spicy_org[EXACT_SPOTIFY_ID order=0 timing=LINE(+2) script=+0"
                         + " trad=25.00% simp=0.00% lang=zh fam=fam:zh langsrc=tier1-absent+tier2 trackfam=fam:zh langmatch=+3 trans=+0.00 dur=+1 complete=+1 match=+2"
-                        + " dt=-5894 eliminated=0 score=9.00]"));
+                        + " dt=-5894 eliminated=0 score=8.10]"));
         assertTrue("while Spotify's own provider is paid nothing for the same method: " + body,
                 body.contains("spotify_native[EXACT_SPOTIFY_ID order=2 timing=LINE(+2) script=+0"
                         + " trad=25.00% simp=0.00% lang=zh fam=fam:zh langsrc=tier1-absent+tier2 trackfam=fam:zh langmatch=+3 trans=+0.00 dur=+2 complete=+1 match=+0"
@@ -1253,7 +1290,7 @@ public class CatalogResolverTest {
         assertTrue("and a document the gate refuses says which verdict it was: " + body,
                 body.contains("lrclib[STRONG_SEARCH order=4 timing=LINE(+2) script=+0"
                         + " trad=none simp=none lang=unknown(no-han) fam=fam:latin langsrc=tier1-absent+tier2 trackfam=fam:zh langmatch=+0 trans=+0.00 dur=+0 complete=+1"
-                        + " match=+0 dt=-6713 eliminated=0 score=3.00]"));
+                        + " match=+0 dt=-6713 eliminated=0 score=2.70]"));
         assertTrue("the field order is unchanged for readers that parse it: " + body,
                 body.indexOf(" dt=") > body.indexOf(" complete=+"));
         assertFalse("and no lyric body reaches the log", body.contains(SIMPLIFIED));
@@ -1480,6 +1517,90 @@ public class CatalogResolverTest {
      * four-hundred-character sample both measurements read; a sample that stopped before reaching it
      * would report the document as having no Traditional text at all.
      */
+    /**
+     * The identity gate: a challenger from another source does not take the seat on formatting.
+     *
+     * <p>The challenger here scores six points more than the seated winner - it is word-timed where
+     * the winner is line-timed, Simplified where the winner is Traditional, and fully translated -
+     * and it arrives from NetEase while the seat holds a QQ row. On totals alone it wins. What it
+     * does not have is the winner's own record saying this is the track: the seat was found by
+     * Spotify's id and ends within a second of the recording, while the challenger was found by a
+     * search and runs four seconds past it. Nine and a half points of a hundred is the whole gap the
+     * gate will let a challenger give away, so the seat holds.
+     */
+    @Test
+    public void aWeakerIdentityChallengerCannotTakeTheSeatOnAFormattingWin() {
+        CatalogCandidate seated = row(SourceId.QQ, MatchMethod.EXACT_SPOTIFY_ID, TimingLevel.LINE,
+                TRADITIONAL, 0d, true, -3000L);
+        CatalogCandidate prettier = row(SourceId.NETEASE, MatchMethod.STRONG_SEARCH,
+                TimingLevel.WORD, SIMPLIFIED, 1.0d, true, 9000L);
+
+        assertTrue("on totals the challenger is well ahead: " + CatalogResolver.score(prettier)
+                        + " against " + CatalogResolver.score(seated),
+                CatalogResolver.score(prettier) > CatalogResolver.score(seated));
+        assertTrue("but its own record is weaker evidence that this is the track",
+                CatalogResolver.crossSourceIdentityTooWeak(prettier, seated));
+        assertFalse("so it does not dethrone the seated winner",
+                CatalogResolver.strictlyBetterRank(prettier, seated, null));
+
+        Resolution held = CatalogResolver.resolveWithIncumbent(
+                Arrays.asList(seated, prettier), null, seated, null);
+        assertEquals("the seat does not move", seated.candidateId, held.winner.candidateId);
+        assertTrue("and the reason says why the challenger was refused: " + held.reason,
+                held.reason.startsWith("auto-incumbent-identity-hold"));
+    }
+
+    /**
+     * A same-source challenger is never gated: two rows from one provider answer the same identity
+     * question, and choosing between them is the points table's job.
+     */
+    @Test
+    public void theGateOnlyAppliesAcrossSources() {
+        CatalogCandidate seated = row(SourceId.QQ, MatchMethod.EXACT_SPOTIFY_ID, TimingLevel.LINE,
+                TRADITIONAL, 0d, true, -3000L);
+        CatalogCandidate sameSource = row(SourceId.QQ, MatchMethod.STRONG_SEARCH, TimingLevel.WORD,
+                SIMPLIFIED, 1.0d, true, 4000L);
+
+        assertFalse("the pair answers one provider's identity question",
+                CatalogResolver.crossSourceIdentityTooWeak(sameSource, seated));
+        assertTrue("so the better document takes the seat",
+                CatalogResolver.strictlyBetterRank(sameSource, seated, null));
+    }
+
+    /** Two rows that scored the same are not equally strong evidence, and the stronger one leads. */
+    @Test
+    public void anEqualTotalLosesToTheStrongerIdentityBeforeTheOrderDoes() {
+        CatalogCandidate exact = row(SourceId.LRCLIB, MatchMethod.EXACT_SPOTIFY_ID,
+                TimingLevel.WORD, LATIN, 0d, true, 0L);
+        CatalogCandidate searched = row(SourceId.QQ, MatchMethod.STRONG_SEARCH,
+                TimingLevel.WORD, LATIN, 1.0d, true, 0L);
+        List<Points> pair = CatalogResolver.points(Arrays.asList(exact, searched));
+        assertEquals("the two rows score the same", pair.get(0).total, pair.get(1).total, 0.0001d);
+
+        assertEquals("the exact row leads even though the order lists QQ first", exact.candidateId,
+                CatalogResolver.ranked(Arrays.asList(searched, exact),
+                        Arrays.asList(SourceId.QQ, SourceId.LRCLIB)).get(0).candidateId);
+    }
+
+    /**
+     * The identity scale itself: full evidence within a second, and a tenth of it by ten seconds
+     * off, so the gate can tell one master from an extended mix without asking the network.
+     */
+    @Test
+    public void identityFallsInStepsAsTheDocumentDriftsFromTheRecordingLength() {
+        assertEquals(100d, CatalogResolver.identityScore(
+                row(SourceId.QQ, MatchMethod.EXACT_SPOTIFY_ID, TimingLevel.WORD, LATIN, 0d, true, 0L)),
+                0.0001d);
+        assertEquals("within three seconds",
+                0.95d, CatalogResolver.durationIdentityFactor(-2900L), 0.0001d);
+        assertEquals("within five", 0.75d, CatalogResolver.durationIdentityFactor(4900L), 0.0001d);
+        assertEquals("within ten", 0.35d, CatalogResolver.durationIdentityFactor(-9900L), 0.0001d);
+        assertEquals("and beyond it", 0.1d, CatalogResolver.durationIdentityFactor(30000L), 0.0001d);
+        assertEquals("a search match ten seconds off is 35 out of a hundred",
+                17.5d, CatalogResolver.durationIdentityFactor(9900L) * CatalogResolver.IDENTITY_STRONG_SEARCH,
+                0.0001d);
+    }
+
     private static CatalogCandidate oneTraditionalCharacterInTheSample() {
         LyricsDocument document = new LyricsDocument();
         document.trackId = TRACK_ID;

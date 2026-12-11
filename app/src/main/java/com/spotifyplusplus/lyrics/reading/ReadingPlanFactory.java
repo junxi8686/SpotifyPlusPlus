@@ -10,6 +10,7 @@ import com.spotifyplusplus.lyrics.LyricsLine;
 import com.spotifyplusplus.lyrics.SyllableSegment;
 import com.spotifyplusplus.lyrics.language.SpicyJapaneseChineseProcessor;
 import com.spotifyplusplus.lyrics.language.SpicyTextDetection;
+import com.spotifyplusplus.lyrics.language.ZhuyinResolver;
 import com.spotifyplusplus.lyrics.reading.ReadingModels.CanonicalLine;
 import com.spotifyplusplus.lyrics.reading.ReadingModels.CanonicalSpanMapping;
 import com.spotifyplusplus.lyrics.reading.ReadingModels.ParagraphProvenance;
@@ -24,6 +25,72 @@ import com.spotifyplusplus.lyrics.reading.ReadingModels.TextRange;
 
 public final class ReadingPlanFactory {
     private ReadingPlanFactory() {}
+
+    /**
+     * Authored Zhuyin runs resolved to syllables and spelled, projected onto provider timing.
+     *
+     * <p>Whole-line resolution precedes the projection: one syllable may cover several provider
+     * chunks, and a syllable that crosses them keeps a single display owner plus a shared timing
+     * identity instead of being split into two rows.
+     */
+    public static RenderPlan zhuyin(LyricsLine line, List<ZhuyinResolver.Part> parts) {
+        if (line == null || parts == null || parts.isEmpty()) return null;
+        String display = ZhuyinResolver.join(parts);
+        if (display.equals(line.text)) return null;
+        if (line.syllables == null || line.syllables.isEmpty()) return lineFallback(line, display, "local");
+        List<SourceSpan> spans = new ArrayList<>();
+        for (int index = 0; index < line.syllables.size(); index++) {
+            SyllableSegment seg = line.syllables.get(index);
+            if (seg == null) return lineFallback(line, display, "local");
+            spans.add(new SourceSpan(spanId(seg, index), seg.sourceText, seg.text, seg.startMs, seg.endMs,
+                    seg.providerPartOfWord, null));
+        }
+        ParsedLine parsed = new ParsedLine("line-" + line.startMs + "-" + line.endMs, line.text, spans,
+                null, ParagraphProvenance.UNAVAILABLE, Collections.<String, Object>emptyMap());
+        CanonicalLine canonical = new DefaultCanonicalLineBuilder().build(parsed);
+        // Provider normalization must not silently turn original UTF-16 ranges into different coordinates.
+        if (!canonical.text.equals(line.text)) return lineFallback(line, display, "local");
+        int count = canonical.spanMappings.size();
+        int[] groups = new int[count];
+        for (int i = 0; i < count; i++) groups[i] = i;
+        int[] owners = new int[parts.size()];
+        for (int p = 0; p < parts.size(); p++) {
+            ZhuyinResolver.Part part = parts.get(p);
+            int start = line.text.codePointCount(0, part.start);
+            int end = line.text.codePointCount(0, part.end);
+            int first = -1;
+            int last = -1;
+            for (int i = 0; i < count; i++) {
+                TextRange range = canonical.spanMappings.get(i).canonicalRange;
+                if (range.startCp < end && range.endCp > start) {
+                    if (first < 0) first = i;
+                    last = i;
+                }
+            }
+            if (first < 0) first = p > 0 ? owners[p - 1] : 0;
+            owners[p] = first;
+            if (last > first) {
+                int group = groups[first];
+                for (int i = first; i <= last; i++) {
+                    int old = groups[i];
+                    for (int j = 0; j < count; j++) if (groups[j] == old) groups[j] = group;
+                }
+            }
+        }
+        StringBuilder[] output = new StringBuilder[count];
+        for (int i = 0; i < count; i++) output[i] = new StringBuilder();
+        for (int p = 0; p < parts.size(); p++) output[groups[owners[p]]].append(parts.get(p).text);
+        List<ReadingUnit> units = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            CanonicalSpanMapping mapping = canonical.spanMappings.get(i);
+            units.add(new ReadingUnit(mapping.canonicalRange, output[i].toString(),
+                    ReadingUnitKind.TRANSFORMED, "zhuyin-" + groups[i],
+                    Collections.singletonList(mapping.spanId)));
+        }
+        RenderPlan plan = new DefaultRenderPlanBuilder().build(parsed, canonical, Collections.singletonList(
+                new ReadingAnnotation("Zhuyin", "mandarin", ReadingProvenance.LOCAL, units)));
+        return validAuthoritativePlan(plan, display) ? plan : lineFallback(line, display, "local");
+    }
 
     public static RenderPlan korean(LyricsLine line, KoreanDisplayMode mode) {
         if (line == null || mode == KoreanDisplayMode.OFF) return null;

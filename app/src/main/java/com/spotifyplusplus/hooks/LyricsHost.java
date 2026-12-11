@@ -110,6 +110,12 @@ public interface LyricsHost extends PlaybackTransportHost {
     void refreshCatalogSource(com.spotifyplusplus.lyrics.catalog.CatalogSource.SourceId sourceId,
                               CatalogActionCallback callback);
 
+    /**
+     * Imports the owner's own TTML file for the current track: parsed and stored as this track's
+     * local lyrics, then pinned so it is what renders. Read once, off the caller's thread.
+     */
+    void importLocalLyrics(java.io.File file, CatalogActionCallback callback);
+
     /** Runs the QQ and NetEase adapters for the current track. */
     void checkOtherCatalogSources(CatalogActionCallback callback);
 

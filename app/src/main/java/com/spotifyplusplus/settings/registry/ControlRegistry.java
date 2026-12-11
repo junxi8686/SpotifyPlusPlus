@@ -357,6 +357,7 @@ public final class ControlRegistry {
         panelChoice(rows, Settings.TAP_SEEK_MODE, Visibility.ALWAYS);
         panelToggle(rows, Settings.STAY_IN_LYRICS, Visibility.ALWAYS);
         panelToggle(rows, Settings.AUTO_RESUME_FOLLOW, Visibility.ALWAYS);
+        panelToggle(rows, Settings.PREFETCH_NEXT_SONG, Visibility.ALWAYS);
         // TODO shape gap (registry:345): the auto-resume delay row has never rendered. The
         // panel's applied state never carried the auto-resume switch, so the guard that shows
         // this row never matched, and no surface renders the setting today.
@@ -399,7 +400,10 @@ public final class ControlRegistry {
         // shows these rows never matched, and the layout editor does not show them either.
         panelStepper(rows, Settings.FURIGANA_BRIGHTNESS, Visibility.NEVER);
         panelStepper(rows, Settings.FURIGANA_POSITION_PERCENT, Visibility.NEVER);
-        panelChoice(rows, Settings.CHINESE_MODE, TRANSLITERATION_ON);
+        // One page for the reading, its spelling style and the tone switch: the three controls
+        // write the one stored label (pinyin / pinyin-eza / auto / auto-eza), so they belong
+        // together instead of as three unrelated rows.
+        panelComposite(rows, Settings.CHINESE_MODE, "chinese_reading_page", TRANSLITERATION_ON);
         // The Chinese character form ships in the APK, so it stays visible on its own.
         panelChoice(rows, Settings.CHINESE_CHARACTER_FORM, Visibility.ALWAYS);
         panelChoice(rows, Settings.KOREAN_ROMANIZATION, TRANSLITERATION_ON);

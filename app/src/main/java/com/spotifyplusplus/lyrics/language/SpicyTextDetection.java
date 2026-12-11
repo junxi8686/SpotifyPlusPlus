@@ -134,7 +134,18 @@ public final class SpicyTextDetection {
     }
 
     public static boolean itemChineseTest(String text) {
-        return containsCodePoint(text, SpicyTextDetection::isCjkIdeograph);
+        return containsCodePoint(text, cp -> isCjkIdeograph(cp) || isBopomofo(cp));
+    }
+
+    /**
+     * True for Bopomofo / Zhuyin code points (ㄅ-ㄩ and the extended ㄪ-ㄯ block).
+     *
+     * <p>Some providers write Mandarin readings as Zhuyin under the line; {@code ZhuyinResolver}
+     * reads those runs and spells them as Pinyin. Ported from upstream v2.4 (zhuyin revision
+     * {@code zhuyin-2026-11-18.2}).
+     */
+    public static boolean isBopomofo(int cp) {
+        return cp >= 0x3100 && cp <= 0x312F || cp >= 0x31A0 && cp <= 0x31BF;
     }
 
     public static boolean itemKoreanTest(String text) {

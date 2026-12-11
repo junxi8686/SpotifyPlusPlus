@@ -5,10 +5,12 @@ import android.net.Uri;
 
 import com.spotifyplusplus.SpotifyTrack;
 import com.spotifyplusplus.lyrics.Json;
+import com.spotifyplusplus.lyrics.LyricResponseReader;
 import com.spotifyplusplus.lyrics.LyricsDocument;
 import com.spotifyplusplus.lyrics.ai.AiLyricCandidateArbiter;
 import com.spotifyplusplus.lyrics.catalog.CatalogAdapters;
 import com.spotifyplusplus.lyrics.catalog.CatalogSource;
+import com.spotifyplusplus.lyrics.catalog.ProviderFailure;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -108,7 +110,7 @@ public final class NeteaseAdapter {
                 fetchLyric(context, track, queryTrack, substituted, generation, carried, callback);
                 return;
             }
-            fail(context, track, callback, "NetEase empty");
+            failMissing(context, track, callback, "NetEase empty");
             return;
         }
         String query = queries.get(index);
@@ -135,13 +137,14 @@ public final class NeteaseAdapter {
             public void onResponse(Call call, Response response) throws IOException {
                 try (Response ignored = response) {
                     if (!response.isSuccessful() || response.body() == null) {
-                        fail(context, track, callback,
+                        failHttp(context, track, callback, response.code(),
                                 "NetEase search HTTP " + response.code());
                         return;
                     }
                     // The body is one-shot: parse it once and hand the same array to both the
                     // ranking pass and the fallback that follows an empty one.
-                    JsonArray hits = songsArray(response.body().string());
+                    JsonArray hits = songsArray(LyricResponseReader.read(response.body(),
+                            LyricResponseReader.SEARCH_BYTES));
                     String title = queryTrack == null ? null : queryTrack.title;
                     String artist = queryTrack == null ? null : queryTrack.artist;
                     String album = queryTrack == null ? null : queryTrack.album;
@@ -183,8 +186,8 @@ public final class NeteaseAdapter {
                     searchVariant(context, track, queryTrack, substituted, generation,
                             queries, index + 1, false, best, callback);
                 } catch (Throwable t) {
-                    fail(context, track, callback,
-                            "NetEase search parse failed: " + safe(t.getMessage()));
+                    fail(context, track, callback, ProviderFailure.from(t,
+                            "NetEase search parse failed: " + safe(t.getMessage())));
                 }
             }
         });
@@ -207,20 +210,8 @@ public final class NeteaseAdapter {
             lineFallback.run();
             return;
         }
-        tryWordChain(context, track, queryTrack, substituted, generation, ids, 0, callback,
-                lineFallback);
-    }
-
-    private void tryWordChain(Context context, SpotifyTrack track, SpotifyTrack queryTrack,
-                              boolean substituted, int generation, List<Long> ids, int index,
-                              LyricsRepository.ResultCallback callback, Runnable lineFallback) {
-        if (index >= ids.size()) {
-            lineFallback.run();
-            return;
-        }
-        fetchWordLyric(context, track, queryTrack, substituted, generation, ids.get(index),
-                callback, () -> tryWordChain(context, track, queryTrack, substituted, generation,
-                        ids, index + 1, callback, lineFallback));
+        WordLyricChain.run(ids, (songId, next) -> fetchWordLyric(context, track, queryTrack,
+                substituted, generation, songId, callback, next), lineFallback);
     }
 
     private void fetchWordLyric(Context context, SpotifyTrack track, SpotifyTrack queryTrack,
@@ -253,7 +244,8 @@ public final class NeteaseAdapter {
                         fallback.run();
                         return;
                     }
-                    String raw = response.body().string();
+                    String raw = LyricResponseReader.read(response.body(),
+                            LyricResponseReader.LYRIC_BYTES);
                     LyricsDocument doc =
                             parser.parseNeteaseWordLyrics(context, queryTrack, raw);
                     if (doc == null || doc.lines.isEmpty()) {
@@ -302,22 +294,23 @@ public final class NeteaseAdapter {
             public void onResponse(Call call, Response response) throws IOException {
                 try (Response ignored = response) {
                     if (!response.isSuccessful() || response.body() == null) {
-                        fail(context, track, callback,
+                        failHttp(context, track, callback, response.code(),
                                 "NetEase lyric HTTP " + response.code());
                         return;
                     }
-                    String raw = response.body().string();
+                    String raw = LyricResponseReader.read(response.body(),
+                            LyricResponseReader.LYRIC_BYTES);
                     LyricsDocument doc =
                             parser.parseNeteaseLyrics(context, queryTrack, raw);
                     doc.generation = generation;
                     if (doc.lines.isEmpty()) {
-                        fail(context, track, callback, "NetEase empty");
+                        failMissing(context, track, callback, "NetEase empty");
                         return;
                     }
                     succeed(context, track, doc, substituted, songId, raw, callback);
                 } catch (Throwable t) {
-                    fail(context, track, callback,
-                            "NetEase parse failed: " + safe(t.getMessage()));
+                    fail(context, track, callback, ProviderFailure.from(t,
+                            "NetEase parse failed: " + safe(t.getMessage())));
                 }
             }
         });
@@ -339,8 +332,25 @@ public final class NeteaseAdapter {
 
     private void fail(Context context, SpotifyTrack track,
                       LyricsRepository.ResultCallback callback, String error) {
-        CatalogAdapters.recordError(context, CatalogSource.SourceId.NETEASE, track, error);
-        callback.onError(error);
+        fail(context, track, callback, ProviderFailure.transientError(error));
+    }
+
+    /** The provider answered and has nothing: a durable miss, chosen here and not by the text. */
+    private void failMissing(Context context, SpotifyTrack track,
+                             LyricsRepository.ResultCallback callback, String error) {
+        fail(context, track, callback, ProviderFailure.notFound(error));
+    }
+
+    /** The real response code: 404 is a miss, every other code is worth retrying. */
+    private void failHttp(Context context, SpotifyTrack track,
+                          LyricsRepository.ResultCallback callback, int statusCode, String error) {
+        fail(context, track, callback, ProviderFailure.httpError(statusCode, error));
+    }
+
+    private void fail(Context context, SpotifyTrack track,
+                      LyricsRepository.ResultCallback callback, ProviderFailure failure) {
+        CatalogAdapters.recordError(context, CatalogSource.SourceId.NETEASE, track, failure);
+        callback.onError(failure.message);
     }
 
     /**

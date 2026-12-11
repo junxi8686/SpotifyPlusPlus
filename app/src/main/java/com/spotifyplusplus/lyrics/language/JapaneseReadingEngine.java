@@ -249,13 +249,6 @@ public final class JapaneseReadingEngine {
     }
 
     private static String kataToHira(String text) {
-        String input = text == null ? "" : text;
-        StringBuilder out = new StringBuilder();
-        for (int i = 0; i < input.length(); i++) {
-            char c = input.charAt(i);
-            if (c >= 'ァ' && c <= 'ヶ') out.append((char) (c - 0x60));
-            else out.append(c);
-        }
-        return out.toString();
+        return Kana.toHiragana(text);
     }
 }

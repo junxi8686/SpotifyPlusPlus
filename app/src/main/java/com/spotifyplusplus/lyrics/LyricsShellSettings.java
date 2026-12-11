@@ -432,8 +432,17 @@ public final class LyricsShellSettings {
     }
 
     public static String normalizeChineseMode(String mode) {
-        if ("jyutping".equalsIgnoreCase(mode) || "cantonese".equalsIgnoreCase(mode)) return SpotifyPlusConfig.CHINESE_MODE_JYUTPING;
-        return SpotifyPlusConfig.CHINESE_MODE_PINYIN;
+        // The suffix is part of the mode, not decoration: pinyin-eza / auto-eza select the eza
+        // spelling through ChineseOutputStyle.fromSetting, and -eza is the only way to row it.
+        String value = safe(mode).toLowerCase(java.util.Locale.ROOT);
+        boolean eza = value.endsWith("-eza") || value.endsWith("_eza");
+        String base = eza ? value.substring(0, value.length() - 4) : value;
+        String resolved;
+        if ("auto".equals(base)) resolved = "auto";
+        else if ("jyutping".equals(base) || "cantonese".equals(base)) {
+            resolved = SpotifyPlusConfig.CHINESE_MODE_JYUTPING;
+        } else resolved = SpotifyPlusConfig.CHINESE_MODE_PINYIN;
+        return eza ? resolved + "-eza" : resolved;
     }
 
     public static boolean showJapaneseFurigana(String japaneseReadingMode) {

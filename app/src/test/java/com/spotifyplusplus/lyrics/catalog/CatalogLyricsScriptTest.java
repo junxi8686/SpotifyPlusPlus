@@ -110,14 +110,17 @@ public class CatalogLyricsScriptTest {
     public void scriptOutranksAFullTranslation() {
         // The worked pair for the two components between them. A fully translated Traditional
         // document scores 4 fill + 0 script + 2 translation + 3 duration + 1 complete = 10 against
-        // the untranslated Simplified one's 4 + 5 + 0 + 3 + 1 = 13, so the script grade wins even
+        // the untranslated Simplified one's 4 + 3 + 0 + 3 + 1 = 11, so the script grade wins even
         // against a complete translation - the ordering the owner set when the script component
         // became worth up to five and the translation stayed worth two. Both rows are search
-        // matches, so neither collects the match points.
+        // matches, so neither collects the match points, and both pay the script at the sixty per
+        // cent a search match's identity is worth: five becomes three, which is still one more than
+        // a whole translation.
         CatalogCandidate translated = cand(SourceId.QQ, "[00:01.00]離開地球表面說好的幸福呢", true);
         CatalogCandidate plain = cand(SourceId.NETEASE, "[00:01.00]离开地球表面说好的幸福呢", false);
-        assertEquals("the plain Simplified row is three points ahead",
-                CatalogResolver.score(translated) + 3, CatalogResolver.score(plain), 0.0001d);
+        assertEquals("the plain Simplified row is one point ahead: three of discounted script over"
+                        + " two of translation",
+                1.0d, CatalogResolver.score(plain) - CatalogResolver.score(translated), 0.0001d);
         assertEquals("so it wins even though the translated row carries a full translation",
                 plain.candidateId, winner(translated, plain));
     }
@@ -131,9 +134,10 @@ public class CatalogLyricsScriptTest {
         CatalogCandidate simplified = cand(SourceId.NETEASE, "[00:01.00]离开地球表面说好的幸福呢", true, true);
         assertTrue(CatalogResolver.lyricsTraditionalShare(traditional) > 0d);
         assertEquals(0.0d, CatalogResolver.lyricsTraditionalShare(simplified), 0.0001d);
-        assertEquals("the whole script grade, nothing else",
-                CatalogResolver.score(simplified) - CatalogResolver.POINTS_SIMPLIFIED_MAX,
-                CatalogResolver.score(traditional), 0.0001d);
+        assertEquals("the whole script grade, nothing else - five less the two fifths a search"
+                        + " match's identity costs it",
+                3.0d, CatalogResolver.score(simplified) - CatalogResolver.score(traditional),
+                0.0001d);
         assertEquals("so the Simplified edition takes the seat",
                 simplified.candidateId, winner(traditional, simplified));
         assertEquals("and symmetrically", simplified.candidateId, winner(simplified, traditional));
@@ -159,11 +163,11 @@ public class CatalogLyricsScriptTest {
                 CatalogResolver.isSimplifiedChinese(english));
         assertEquals("so its script component pays nothing", 0,
                 CatalogResolver.points(english).script);
-        assertEquals("and the Simplified row's takes the maximum",
-                CatalogResolver.POINTS_SIMPLIFIED_MAX, CatalogResolver.points(simplified).script);
+        assertEquals("and the Simplified row's takes the maximum less the identity discount: five at"
+                        + " the sixty per cent a search match is worth",
+                3, CatalogResolver.points(simplified).script);
         assertEquals("which is the only component between them",
-                CatalogResolver.score(english) + CatalogResolver.POINTS_SIMPLIFIED_MAX,
-                CatalogResolver.score(simplified), 0.0001d);
+                3.0d, CatalogResolver.score(simplified) - CatalogResolver.score(english), 0.0001d);
         assertEquals("so the Simplified edition wins even though QQ leads the provider list",
                 simplified.candidateId, winner(english, simplified));
         assertEquals("and symmetrically", simplified.candidateId, winner(simplified, english));

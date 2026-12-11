@@ -24,6 +24,9 @@ public final class AndroidAutoPrototype {
     private static final List<WeakReference<Object>> scopes = new ArrayList<>();
     private static boolean lastReady, lastWeather, lastSpotify, lastEnabled, lastFullReady, lastPlayerReady;
     private static final AutoArtworkRelease artworkRelease = new AutoArtworkRelease();
+    private static final AutoCompactArtwork compactArtwork = new AutoCompactArtwork();
+    private static AutoCompositionRecovery compositionRecovery;
+    private static boolean hostDemandActive;
     private static final AutoResponseCredit.Window creditWindow = new AutoResponseCredit.Window();
     private static float nativeAlpha = 1f;
     private static final Runnable releaseFrame = () -> refresh();
@@ -82,7 +85,8 @@ public final class AndroidAutoPrototype {
             sharedCoreInstalled = installStage("shared-core", () -> {
                 int id = context.getResources().getIdentifier("temperature_unavailable", "string", context.getPackageName());
                 explicitBadgeId = context.getResources().getIdentifier("gs_explicit_fill1_vd_theme_24", "drawable", context.getPackageName());
-                symbols = AndroidAutoResolver.resolve(context.getApplicationInfo().sourceDir, loader, id, explicitBadgeId);
+                symbols = AndroidAutoResolver.resolve(context.getApplicationInfo().sourceDir, loader, id, explicitBadgeId,
+                        AutoSymbolCache.cacheFile(context));
                 XpLog.log("[SpicyAuto] discovery " + symbols.diagnostics);
                 if (symbols.androidViewEmitter == null || symbols.androidViewNoOp == null
                         || symbols.emptyModifier == null || symbols.currentScope == null
@@ -93,6 +97,9 @@ public final class AndroidAutoPrototype {
                 Class<?> function = symbols.androidViewEmitter.getParameterTypes()[0];
                 Method invoke = function.getMethod("invoke", Object.class);
                 unit = invoke.invoke(symbols.androidViewNoOp, new Object[]{null});
+                if (symbols.compositionTables.length > 0 && symbols.compositionSlots != null)
+                    compositionRecovery = new AutoCompositionRecovery(
+                            symbols.compositionTables, symbols.compositionSlots, symbols.invalidateScope);
                 weatherFactory = factory(function, "weather");
                 playerFactory = factory(function, "player");
                 fullFactory = factory(function, "player-full");
@@ -111,7 +118,11 @@ public final class AndroidAutoPrototype {
             if (sharedCoreInstalled) {
                 installStage("navigation", () -> {
                     if (symbols.dashboardCardsRead == null || symbols.dashboardLayout == null) throw new IllegalStateException("navigation unresolved");
-                    XpHooks.hookBefore(symbols.dashboardLayout, "auto:dashboard-layout", p -> rememberScope(p.args[6]));
+                    XpHooks.hook(symbols.dashboardLayout, "auto:dashboard-layout",
+                            p -> rememberScope(p.args[6]),
+                            // Existing scopes may have composed while no hook was installed, so the
+                            // recovery pass runs after composition returns, never inside it.
+                            p -> { if (compositionRecovery != null) compositionRecovery.recover(); });
                     XpHooks.hookAfter(symbols.dashboardCardsRead, "auto:navigation-suggestions", p -> {
                         if (!enabled
                                 || !(p.getResult() instanceof List)) return;
@@ -291,6 +302,10 @@ public final class AndroidAutoPrototype {
                         });
                     } else XpHooks.hookBefore(symbols.mediaArtwork, "auto:background-art", p -> {
                         rememberScope(p.args[5]);
+                        // Artwork enters once per compact takeover, independently of other surfaces.
+                        boolean entering = compactArtwork.update(
+                                compactInstalled && surfaceReady("player"), isSpotifySelected(), weatherVisible());
+                        if (entering) { AutoArtworkTransition.capture(); return; }
                         if (compactInstalled && surfaceReady("player") && isSpotifySelected() && !weatherVisible()) { artSuppressed++; p.setResult(null); }
                     });
                 });
@@ -318,6 +333,12 @@ public final class AndroidAutoPrototype {
                     Bundle reply = client.call("state", null);
                     Bundle next = reply == null ? null : reply.getBundle("state");
                     if (next != null) next.putBoolean("stress", reply.getBoolean("stress"));
+                    boolean active = reply != null && reply.getBoolean("hostActive");
+                    if (active && !hostDemandActive)
+                        // A new car connection is a new chance for scopes that composed while the
+                        // previous connection's recovery attempt had already consumed them.
+                        main.post(() -> { if (compositionRecovery != null) compositionRecovery.reset(); });
+                    hostDemandActive = active;
                     main.post(() -> {
                         enabled = reply != null && reply.getBoolean("enabled");
                         state = next;
@@ -426,6 +447,7 @@ public final class AndroidAutoPrototype {
         symbols.androidViewEmitter.invoke(null, factory, modifier == null ? symbols.emptyModifier : modifier, update, composer, 0, 0);
     }
     private static void rememberScope(Object composer) throws Exception {
+        if (compositionRecovery != null) compositionRecovery.remember(composer);
         Object scope = symbols.currentScope.invoke(composer);
         if (scope == null) return;
         symbols.markScopeUsed.invoke(scope);
@@ -585,6 +607,10 @@ public final class AndroidAutoPrototype {
         status.putLong("legacyWeatherErrors", legacyWeatherErrors);
         status.putString("lastWeatherError", lastWeatherError);
         status.putBoolean("ready", active);
+        // Host demand: the projection process is the only side that knows whether a car host is
+        // still asking for lyrics, so it reports the connection edge to the bridge provider.
+        status.putBoolean("connected", active && enabled);
+        status.putBoolean("hostDemand", hostDemandActive);
         status.putBoolean("documentResolved", sample != null && sample.getBoolean("documentResolved"));
         status.putLong("firstVocalStartMs", sample == null ? Long.MAX_VALUE : sample.getLong("firstVocalStartMs", Long.MAX_VALUE));
         status.putLong("lastVocalEndMs", sample == null ? 0 : sample.getLong("lastVocalEndMs"));

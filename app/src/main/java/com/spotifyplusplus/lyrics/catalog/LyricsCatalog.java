@@ -109,6 +109,15 @@ public final class LyricsCatalog {
         return (state, policy, now) -> CatalogDecisions.selectManual(state, policy, candidateId);
     }
 
+    /**
+     * The owner's own TTML file for this track: stored as the local candidate and pinned, so the
+     * import is on screen in the same commit that persists it.
+     */
+    public static Command importLocal(CatalogCandidate candidate) {
+        return (state, policy, now) -> CatalogDecisions.importUserCandidate(state, policy,
+                candidate, null, now);
+    }
+
     public static Command resetAuto() {
         return (state, policy, now) -> CatalogDecisions.resetAuto(state, policy);
     }

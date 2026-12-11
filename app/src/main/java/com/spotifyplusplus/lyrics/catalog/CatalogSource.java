@@ -29,7 +29,9 @@ public final class CatalogSource {
         AMLL("amll"),
         LRCLIB("lrclib"),
         QQ("qq"),
-        NETEASE("netease");
+        NETEASE("netease"),
+        /** The owner's own TTML file for this track; never fetched, only imported. */
+        LOCAL("local");
 
         public final String id;
 
@@ -126,7 +128,9 @@ public final class CatalogSource {
         KARAOKE_SUBSTITUTION,
         STRONG_SEARCH,
         /** Weak matches are rejected by the resolver, never stored as playable. */
-        WEAK;
+        WEAK,
+        /** The owner explicitly associated a local file with this song. */
+        USER_IMPORT;
     }
 
     /**
@@ -194,6 +198,7 @@ public final class CatalogSource {
         // Parsers tag deliveries with a route suffix (apple_music_cache, amll_ttml,
         // spotify_native_model:tag, qq_music); the prefix names the source.
         if (v.startsWith("spicy_org")) return SourceId.SPICY_ORG;
+        if (v.startsWith("local")) return SourceId.LOCAL;
         if (v.startsWith("amll")) return SourceId.AMLL;
         if (v.startsWith("apple") || v.equals("aml") || v.startsWith("lenerd")
                 || v.startsWith("spicy")) {

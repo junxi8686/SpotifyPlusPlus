@@ -112,6 +112,14 @@ final class LyricsSessionManager {
     private final LyricsSecondaryProcessingSession secondaryProcessing;
     /** Session-owned detection: one run per canonical digest, shared by both render surfaces. */
     private final LyricsDetectionSession detectionSession;
+    /**
+     * Speculates on the queue head so the next track renders from the catalog.
+     *
+     * <p>Null when the session was built for a JVM test with no host: there is no player state to
+     * read and no coordinator to ask, and every call site below is guarded rather than assuming a
+     * player exists.
+     */
+    private final LyricsNextSongPrefetch prefetch;
 
     private SpotifyTrack track;
     private String loadingUri = "";
@@ -181,6 +189,7 @@ final class LyricsSessionManager {
                 this.context, config, processor, NativeRuntime.GOOGLE_PROCESSING_VERSION,
                 "[SpotifyPlusSession]");
         detectionSession = new LyricsDetectionSession(this.context, NativeRuntime.LYRICS_IO);
+        prefetch = new LyricsNextSongPrefetch(this.context, fetchCoordinator, handler);
         LyricsMemoryPressure.addReclaimer(level -> detectionSession.trimMemory());
         // Start polling here rather than waiting for a demand lease.
         //
@@ -225,12 +234,14 @@ final class LyricsSessionManager {
         this.handler = handler;
         this.secondaryProcessing = secondaryProcessing;
         this.detectionSession = detectionSession;
+        this.prefetch = null;
         this.snapshotClock = snapshotClock;
     }
 
     void start() {
         if (started) return;
         started = true;
+        if (prefetch != null) prefetch.start();
         // Native-first: a hook capture for the current track publishes without waiting for a
         // poll or a fetch retry window. Stale-track captures stay in the native memory cache;
         // generation and adoption guards below drop them from the screen.
@@ -352,6 +363,13 @@ final class LyricsSessionManager {
                                 hook.readEffectivePlaybackRate(playing)));
                     }
                     maybeFetch();
+                    // Speculation is driven from the same tick that adopts and fetches, so it
+                    // starts at most one poll after the track does and stops as soon as playback
+                    // does. The session's own work always comes first: a visit still loading its
+                    // lyrics reports unfinished and the prefetch layer stays quiet.
+                    if (prefetch != null) {
+                        prefetch.onPoll(current, playing, prefetchSettled());
+                    }
                 }
             } catch (Throwable ignored) {
                 // Spotify player internals are version-fragile. Keep session polling alive.
@@ -390,6 +408,9 @@ final class LyricsSessionManager {
         detectionSession.cancelActive();
         notifyState(snapshot());
         loadCanonicalBase(uri, policy.generation());
+        // The song that was speculated on is starting right here: this is where a hit is reported,
+        // and where an in-flight speculation for some other song is abandoned.
+        if (prefetch != null) prefetch.onTrackAdopted(uri);
     }
 
     /**
@@ -476,6 +497,9 @@ final class LyricsSessionManager {
         if (view != null && view.document != null
                 && publishSeat(requestedTrack, requestedUri, requestedGeneration, view.document,
                 view.sourceRevision)) {
+            // The stored seat is the prefetched delivery, rendered. Its memory copy has done its
+            // job and is released rather than held as a second answer for the same track.
+            if (prefetch != null) prefetch.releaseReady(requestedUri);
             LyricsFetchDiagnosticsState.recordCached(view.document);
             LyricPipelineMetrics.increment(LyricPipelineMetrics.Counter.CACHED_ORIGINAL_RENDER);
             LyricPipelineMetrics.record(LyricPipelineMetrics.Timing.CACHED_ORIGINAL_RENDER,
@@ -573,6 +597,10 @@ final class LyricsSessionManager {
     }
 
     private void maybeFetch() {
+        // A visit that opens on a prefetched delivery publishes it instead of asking anyone. The
+        // stored seat the same speculation committed is normally what renders; this covers the
+        // visit whose catalog read missed while the memory copy still holds the delivery.
+        if (prefetch != null && consumePrefetchedDelivery()) return;
         if (track == null || policy.trackUri().isEmpty()
                 || policy.trackUri().equals(loadingUri)
                 // The stored seat may still resolve; never race it to the network.
@@ -613,6 +641,33 @@ final class LyricsSessionManager {
             pendingPlan = launched;
             nextFetchAtMs = SystemClock.elapsedRealtime() + RETRY_MS;
         }
+    }
+
+    /**
+     * Publishes the prefetched delivery for this visit, if there is one and nothing outranks it.
+     *
+     * <p>Only a visit with an empty screen qualifies: anything on screen came from the catalog and
+     * needs no help, and an in-flight read or request must finish before a memory copy is used, or
+     * the same track would render twice from two different answers.
+     */
+    private boolean consumePrefetchedDelivery() {
+        if (document != null || track == null || policy.trackUri().isEmpty()
+                || !canonicalLoadingUri.isEmpty() || !loadingUri.isEmpty()) return false;
+        LyricsDocument prefetched = prefetch.takeReady(policy.trackUri());
+        if (prefetched == null) return false;
+        acceptProviderResult(track, policy.trackUri(), policy.generation(), prefetched, null);
+        return true;
+    }
+
+    /**
+     * True once this visit has nothing left to do - which is when a guess at the next song is
+     * allowed to compete for the network. A visit that is still acquiring, replanning, or
+     * processing has the player's attention; the queue can wait a round.
+     */
+    private boolean prefetchSettled() {
+        if (document == null && !"no_lyrics".equals(status)) return false;
+        return loadingUri.isEmpty() && canonicalLoadingUri.isEmpty() && !replanning
+                && (pendingPlan == null || !pendingPlan.fetches());
     }
 
     /** Auto asks every due configured source; the catalog ranks their stored results. */
@@ -1020,6 +1075,50 @@ final class LyricsSessionManager {
         });
     }
 
+    /**
+     * The owner's own TTML file for the current track: parsed off the main thread, then committed
+     * and pinned in one transaction. A file that is not usable lyrics reports the parser's own
+     * reason and writes nothing, so a failed import never leaves a half-stored row behind.
+     */
+    void importLocalTtml(java.io.File file, LyricsHost.CatalogActionCallback callback) {
+        SpotifyTrack current = track;
+        if (current == null || file == null) {
+            completeCatalogAction(callback, false, "No current track");
+            return;
+        }
+        NativeRuntime.LYRICS_IO.execute(() -> {
+            com.spotifyplusplus.lyrics.catalog.CatalogCandidate candidate = null;
+            String failure = "";
+            try (java.io.InputStream in = new java.io.FileInputStream(file)) {
+                candidate = com.spotifyplusplus.lyrics.providers.LocalLyricsImport.read(
+                        current, in, System.currentTimeMillis());
+                // Stored data has to survive the catalog's own read path: a candidate that cannot
+                // be decoded back into a render document would be committed and then show nothing,
+                // so it is refused here, before anything is written.
+                if (candidate != null && LyricsCatalog.decode(candidate) == null) {
+                    candidate = null;
+                    failure = "TTML has no usable lyrics";
+                }
+            } catch (Throwable error) {
+                failure = error.getMessage() == null ? "Could not read TTML file" : error.getMessage();
+            }
+            final com.spotifyplusplus.lyrics.catalog.CatalogCandidate parsed = candidate;
+            final String reason = failure;
+            handler.post(() -> {
+                try {
+                    if (parsed == null) {
+                        completeCatalogAction(callback, false, reason);
+                        return;
+                    }
+                    runCatalogCommand(LyricsCatalog.importLocal(parsed), callback,
+                            "Imported lyrics");
+                } catch (Throwable error) {
+                    completeCatalogAction(callback, false, "Could not import lyrics");
+                }
+            });
+        });
+    }
+
     private static String commandFailure(LyricsCatalog.View view) {
         if (view == null) return "Unsupported track";
         switch (view.outcome) {
@@ -1035,6 +1134,12 @@ final class LyricsSessionManager {
     /** Explicit per-source check. The selected row never falls through to another provider. */
     void refreshCatalogSource(CatalogSource.SourceId source,
                               LyricsHost.CatalogActionCallback callback) {
+        if (source == CatalogSource.SourceId.LOCAL) {
+            // Imported lyrics have no provider to ask: the row opens a file picker instead, so a
+            // check would only report a failure for a source that cannot answer at all.
+            completeCatalogAction(callback, false, "Local lyrics are imported, not fetched");
+            return;
+        }
         SpotifyTrack current = track;
         String uri = policy.trackUri();
         if ((current == null || uri.isEmpty()) && source != null) {

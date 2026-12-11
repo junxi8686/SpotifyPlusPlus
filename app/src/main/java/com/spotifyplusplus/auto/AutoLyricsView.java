@@ -50,6 +50,12 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
     private final LyricsRenderConfig config;
     private final LyricsDocument document = new LyricsDocument();
     private AppliedLine source, mounted;
+    private AppliedLine duetSource, duetMounted;
+    private final LyricsDocument duetDocument = new LyricsDocument();
+    private LinearLayout duetLeft, duetRight;
+    private boolean duetActive, wasDuet;
+    private List<AutoDuetLayout.DuetSectionId> duetSections = new ArrayList<>();
+    private long repeatedLineReuses, duetTransitions;
     private Bundle sample, timelineSample;
     private String contentKey = "";
     private List<int[]> pages = new ArrayList<>();
@@ -110,7 +116,15 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
             decoded.startMs = value.getLong("lastVocalEndMs");
             decoded.endMs = Long.MAX_VALUE;
         }
-        String key = value.getInt("generation") + (interlude ? ":interlude:" + musicNote + ":" + decoded.startMs + ":" + decoded.endMs : ":" + value.getInt("lineIndex") + ":" + stress + ":" + contentSignature(decoded)) + ":config:" + AutoDisplaySettings.signature(value) + ":credit:" + creditOutro + ":" + creditLabels + ":" + value.getStringArrayList("creditUrls");
+        // A duet companion arrives as one nested row. Dot rows, credits, stress traffic and
+        // non-projecting surfaces never pair, so the companion is dropped before any rendering.
+        Bundle duetRow = value.getBundle("duet");
+        duetSource = duetRow == null || stress || creditOutro || interlude
+                || !AutoSurfaceFit.duetAllowed(String.valueOf(getTag()))
+                ? null : decode(duetRow, false);
+        if (duetSource != null && (duetSource.text == null || duetSource.text.trim().isEmpty()
+                || duetSource.dotLine)) duetSource = null;
+        String key = value.getInt("generation") + (interlude ? ":interlude:" + musicNote + ":" + decoded.startMs + ":" + decoded.endMs : ":" + value.getInt("lineIndex") + ":" + stress + ":" + contentSignature(decoded)) + ":duet:" + (duetSource == null ? "" : contentSignature(duetSource)) + ":config:" + AutoDisplaySettings.signature(value) + ":credit:" + creditOutro + ":" + creditLabels + ":" + value.getStringArrayList("creditUrls");
         boolean changed = !key.equals(contentKey);
         if (changed) {
             if (advance) { localBoundarySwitches++; lastBoundaryLateMs = position - nextAt; }
@@ -153,7 +167,11 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
         }
         render(delta);
         if (artwork != null || entranceStarted != 0 || fadeStarted != 0 || (interlude && !musicNote)) invalidate();
-        if (sample.getBoolean("playing") || fadeStarted != 0 || artwork != null || entranceStarted != 0 || renderer.hasPendingAnimation(document, Collections.singleton(0), rowHost, 0, 0, 1)) schedule();
+        boolean pending = renderer.hasPendingAnimation(document, Collections.singleton(0),
+                duetActive && duetLeft != null ? duetLeft : rowHost, 0, 0, 1);
+        if (!pending && duetActive && duetRight != null && !duetDocument.appliedLines.isEmpty())
+            pending = renderer.hasPendingAnimation(duetDocument, Collections.singleton(0), duetRight, 0, 0, 1);
+        if (sample.getBoolean("playing") || fadeStarted != 0 || artwork != null || entranceStarted != 0 || pending) schedule();
     }
 
     private long position() {
@@ -189,46 +207,126 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
         }
         int offset = sourceOffset(source, position());
         int selected = AutoSurfaceFit.pageAt(pages, offset);
-        if (selected != page) {
-            page = selected;
-            int[] range = pages.get(page);
+        AppliedLine duetLine = duetSource == null || duetSource.text.isEmpty()
+                ? null : slice(duetSource, 0, duetSource.text.length());
+        boolean duet = duetLine != null;
+        if (selected != page || duetActive != duet) {
+            boolean repeated = false;
+            int[] range = pages.get(selected);
             AppliedLine line = slice(source, range[0], range[1]);
-            fontSp = AutoSurfaceFit.largestSize(minimum, maximum,
-                    size -> fits(line, size, width, height));
-            if (mounted != null) LyricsLineViewState.clear(mounted, null, old -> LyricsLineViewState.invalidate(old, styles));
-            mounted = slice(source, range[0], range[1]);
-            View row = build(mounted, fontSp);
-            if (!creditOutro && row instanceof LinearLayout) {
-                LinearLayout lyrics = (LinearLayout) row;
-                for (int i = 1; i < lyrics.getChildCount(); i++) if (lyrics.getChildAt(i) instanceof TextView)
-                    secondaryTextSp = ((TextView) lyrics.getChildAt(i)).getTextSize()
-                            / getResources().getDisplayMetrics().scaledDensity;
+            // The same rendered line repeating consecutively keeps every mounted view: only the
+            // timing metadata is rebound, so the gradient restarts without a rebuild or crossfade.
+            if (!duet && mounted != null && !creditOutro && !interlude && selected != page
+                    && AutoRepeatedLine.sameRenderedLine(mounted, line,
+                            showSecondary && AutoDisplaySettings.showReading(sample),
+                            showSecondary && AutoDisplaySettings.showTranslation(sample))
+                    && AutoRepeatedLine.rebindTiming(mounted, source, range[0], range[1])) {
+                repeated = true;
+                repeatedLineReuses++;
             }
-            float currentAlpha = mainContent(rowHost) == null ? 1f : mainContent(rowHost).getAlpha();
-            finishFade();
-            outgoing = rowHost;
-            outgoingAlpha = currentAlpha;
-            if (outgoing != null) {
-                mainContent(outgoing).setAlpha(currentAlpha);
-                hideSecondary(outgoing);
+            page = selected;
+            if (repeated) {
+                duetMounted = null; duetLeft = null; duetRight = null;
+                duetDocument.appliedLines.clear();
+                document.appliedLines.clear(); document.appliedLines.add(mounted);
+                setContentDescription(mounted.text);
+            } else {
+                final AppliedLine pair = duetLine;
+                int fitted = AutoSurfaceFit.largestSize(minimum, maximum, size -> pair == null
+                        ? fits(line, size, width, height)
+                        : fitsDuet(line, pair, size, width, height));
+                if (fitted < 0 && duetLine != null) {
+                    // A pair that cannot fit at the minimum size degrades to the solo row instead
+                    // of truncating both columns.
+                    duetLine = null;
+                    duet = false;
+                    fitted = AutoSurfaceFit.largestSize(minimum, maximum,
+                            size -> fits(line, size, width, height));
+                }
+                fontSp = fitted;
+                if (mounted != null) LyricsLineViewState.clear(mounted, null, old -> LyricsLineViewState.invalidate(old, styles));
+                if (duetMounted != null && duetMounted != mounted)
+                    LyricsLineViewState.clear(duetMounted, null, old -> LyricsLineViewState.invalidate(old, styles));
+                mounted = slice(source, range[0], range[1]);
+                duetMounted = duetLine == null ? null : slice(duetSource, 0, duetSource.text.length());
+                View row;
+                if (duetMounted == null) {
+                    duetLeft = null; duetRight = null;
+                    row = build(mounted, fontSp);
+                } else {
+                    // Two columns: each column owns one row view, so both keep their own mounted
+                    // state and animate their own word timing.
+                    List<AutoDuetLayout.DuetSectionId> current = new ArrayList<>();
+                    current.add(new AutoDuetLayout.DuetSectionId(sample.getInt("generation"),
+                            mounted.startMs, mounted.endMs, sample.getInt("lineIndex")));
+                    Bundle companion = sample.getBundle("duet");
+                    current.add(new AutoDuetLayout.DuetSectionId(sample.getInt("generation"),
+                            duetMounted.startMs, duetMounted.endMs,
+                            companion == null ? -1 : companion.getInt("lineIndex")));
+                    List<AutoDuetLayout.DuetSectionId> slotted =
+                            AutoDuetLayout.assignDuetSlots(current, duetSections);
+                    duetSections = slotted;
+                    // A continuing section keeps its column; a replacement inherits the vacated one.
+                    boolean companionLeft = slotted.size() > 1 && slotted.get(0) == current.get(1);
+                    duetLeft = componentColumn(build(companionLeft ? duetMounted : mounted, fontSp));
+                    duetRight = componentColumn(build(companionLeft ? mounted : duetMounted, fontSp));
+                    LinearLayout columns = new LinearLayout(getContext());
+                    columns.setOrientation(LinearLayout.HORIZONTAL);
+                    columns.setGravity(Gravity.CENTER);
+                    columns.addView(duetLeft, new LinearLayout.LayoutParams(0, -2, 1f));
+                    columns.addView(duetRight, new LinearLayout.LayoutParams(0, -2, 1f));
+                    row = columns;
+                }
+                if (!creditOutro && row instanceof LinearLayout
+                        && ((LinearLayout) row).getOrientation() == LinearLayout.VERTICAL) {
+                    LinearLayout lyrics = (LinearLayout) row;
+                    for (int i = 1; i < lyrics.getChildCount(); i++) if (lyrics.getChildAt(i) instanceof TextView)
+                        secondaryTextSp = ((TextView) lyrics.getChildAt(i)).getTextSize()
+                                / getResources().getDisplayMetrics().scaledDensity;
+                }
+                float currentAlpha = mainContent(rowHost) == null ? 1f : mainContent(rowHost).getAlpha();
+                finishFade();
+                boolean duetTransition = AutoDuetLayout.isDuetTransition(
+                        duetActive ? AutoDuetLayout.MAX_CONCURRENT_LYRIC_LINES : 1,
+                        duetMounted == null ? 1 : AutoDuetLayout.MAX_CONCURRENT_LYRIC_LINES);
+                if (duetTransition) duetTransitions++;
+                outgoing = rowHost;
+                outgoingAlpha = currentAlpha;
+                if (outgoing != null) {
+                    mainContent(outgoing).setAlpha(currentAlpha);
+                    // A duet scene keeps both columns' secondary rows until it leaves.
+                    if (!duetTransition) hideSecondary(outgoing);
+                }
+                rowHost = new LinearLayout(getContext());
+                rowHost.setOrientation(LinearLayout.VERTICAL);
+                rowHost.addView(row, new LinearLayout.LayoutParams(-1, -2));
+                stage.addView(rowHost, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+                styles.clearPendingWrites();
+                if (outgoing != null && Motion.animationsEnabled() && !immediateEntrance()) {
+                    fadeStarted = SystemClock.elapsedRealtime(); transitions++; mainContent(rowHost).setAlpha(0f);
+                } else finishFade();
+                // Compose can mount during layout after the first child measurement. Lay out the
+                // owned stage now so a paused first row does not wait for another content change.
+                stage.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
+                stage.layout(getPaddingLeft(), getPaddingTop(), getPaddingLeft() + width, getPaddingTop() + height);
+                document.appliedLines.clear(); document.appliedLines.add(mounted);
+                duetDocument.appliedLines.clear();
+                if (duetMounted != null) duetDocument.appliedLines.add(duetMounted);
+                setContentDescription(mounted.text);
             }
-            rowHost = new LinearLayout(getContext());
-            rowHost.setOrientation(LinearLayout.VERTICAL);
-            rowHost.addView(row, new LinearLayout.LayoutParams(-1, -2));
-            stage.addView(rowHost, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
-            styles.clearPendingWrites();
-            if (outgoing != null && Motion.animationsEnabled() && !immediateEntrance()) {
-                fadeStarted = SystemClock.elapsedRealtime(); transitions++; mainContent(rowHost).setAlpha(0f);
-            } else finishFade();
-            // Compose can mount during layout after the first child measurement. Lay out the
-            // owned stage now so a paused first row does not wait for another content change.
-            stage.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
-                    MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
-            stage.layout(getPaddingLeft(), getPaddingTop(), getPaddingLeft() + width, getPaddingTop() + height);
-            document.appliedLines.clear(); document.appliedLines.add(mounted);
-            setContentDescription(mounted.text);
+            // The lone survivor of a duet recenters instead of keeping its duet column slot.
+            int sections = duetMounted == null ? 1 : 2;
+            if (AutoDuetLayout.shouldRecenterAfterDuet(wasDuet, sections)) rowHost.setGravity(Gravity.CENTER);
+            wasDuet = duetActive;
+            duetActive = sections == 2;
         }
-        if (!creditOutro && !interlude) renderer.applySynced(document, Collections.singleton(0), rowHost, config, position(), 0, delta, false);
+        if (!creditOutro && !interlude) {
+            renderer.applySynced(document, Collections.singleton(0),
+                    duetActive && duetLeft != null ? duetLeft : rowHost, config, position(), 0, delta, false);
+            if (duetActive && duetRight != null && !duetDocument.appliedLines.isEmpty())
+                renderer.applySynced(duetDocument, Collections.singleton(0), duetRight, config, position(), 0, delta, false);
+        }
         else if (interlude && !musicNote && rowHost != null && rowHost.getChildCount() > 0 && rowHost.getChildAt(0) instanceof LinearLayout) {
             LinearLayout dots = (LinearLayout) rowHost.getChildAt(0);
             for (int i = 0; i < dots.getChildCount(); i++) dots.getChildAt(i).setAlpha(
@@ -308,7 +406,8 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
         for (int i = 1; i < row.getChildCount(); i++) if (row.getChildAt(i) instanceof TextView) {
             TextView text = (TextView) row.getChildAt(i);
             text.setTextSize(Math.max(20, Math.min(24, size * .72f)));
-            text.setMaxLines(2); text.setEllipsize(TextUtils.TruncateAt.END);
+            text.setMaxLines(AutoSurfaceFit.secondaryLineCap(duetSource != null));
+            text.setEllipsize(TextUtils.TruncateAt.END);
         }
         return row;
     }
@@ -341,6 +440,21 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
                 row instanceof ViewGroup && ((ViewGroup) row).getChildCount() > 0 ? ((ViewGroup) row).getChildAt(0) : row, width));
         LyricsLineViewState.clear(trial, stage, null);
         return fits;
+    }
+
+    /** Both duet columns must fit inside their own half of the surface at the same text size. */
+    private boolean fitsDuet(AppliedLine primary, AppliedLine companion, int size, int width, int height) {
+        int column = Math.max(1, width / 2);
+        return fits(primary, size, column, height) && fits(companion, size, column, height);
+    }
+
+    /** One duet column owns exactly one mounted row so the renderer can animate it alone. */
+    private LinearLayout componentColumn(View content) {
+        LinearLayout column = new LinearLayout(getContext());
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setGravity(Gravity.CENTER);
+        column.addView(content, new LinearLayout.LayoutParams(-1, -2));
+        return column;
     }
 
     private boolean mainFits(View view, int width) {
@@ -470,6 +584,10 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
         for (String key : new ArrayList<>(row.keySet()))
             if (!AutoPrototypeProvider.isRowKey(key)) row.remove(key);
         selected.putAll(row);
+        // The prefetched companion replaces the current one; a solo next row clears a stale duet.
+        Bundle duet = next.getBundle("duet");
+        if (duet != null) selected.putBundle("duet", new Bundle(duet));
+        else selected.remove("duet");
         return selected;
     }
 
@@ -510,6 +628,12 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
         result.putBoolean("entranceActive", entranceStarted != 0);
         result.putString("lineGradient", "Left to right through visual lines");
         result.putBoolean("interlude", interlude);
+        result.putBoolean("duet", duetActive);
+        result.putInt("duetColumns", duetActive ? 2 : 1);
+        result.putLong("duetTransitions", duetTransitions);
+        result.putLong("repeatedLineReuses", repeatedLineReuses);
+        // Word-by-word fill needs syllable timing; line-level rows animate as one block instead.
+        result.putBoolean("wordAnimation", source != null && !source.syntheticWords);
         result.putBoolean("creditVisible", creditOutro);
         result.putBoolean("creditOutro", creditOutro);
         result.putString("presentation", creditOutro ? "Response credit" : musicNote ? "Static music note" : interlude ? "Interlude dots" : "Synced lyric");
@@ -564,7 +688,10 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
     @Override protected void onDetachedFromWindow() {
         stop();
         if (mounted != null) LyricsLineViewState.clear(mounted, rowHost, old -> LyricsLineViewState.invalidate(old, styles));
-        mounted = null; stage.removeAllViews(); rowHost = null; page = -1; document.appliedLines.clear();
+        if (duetMounted != null) LyricsLineViewState.clear(duetMounted, duetRight, old -> LyricsLineViewState.invalidate(old, styles));
+        mounted = null; duetMounted = null; duetLeft = null; duetRight = null; duetActive = false;
+        stage.removeAllViews(); rowHost = null; page = -1;
+        document.appliedLines.clear(); duetDocument.appliedLines.clear();
         artwork = null;
         super.onDetachedFromWindow();
     }

@@ -127,12 +127,15 @@ public class CatalogTraditionalDetectionTest {
         // Two candidates that agree on every other component - timing, completeness, translation
         // coverage, duration, match - and differ only in script. The script grade is then the only
         // thing between them, and it is paid ahead of the provider tie-break, which prefers
-        // SpicyLyrics.org.
+        // SpicyLyrics.org. Both rows were found by search, so the grade is five at the sixty per
+        // cent their identity is worth: three.
         CatalogCandidate traditional = simpleCandidate(SourceId.SPICY_ORG, "離開地球表面", "說好的幸福呢");
         CatalogCandidate simplified = simpleCandidate(SourceId.NETEASE, "离开地球表面", "说好的幸福呢");
+        assertEquals("three of the five, because a search match's identity is worth sixty per cent",
+                3, CatalogResolver.points(simplified).script);
         assertEquals("nothing else separates the pair",
-                CatalogResolver.score(traditional) + CatalogResolver.POINTS_SIMPLIFIED_MAX,
-                CatalogResolver.score(simplified), 0.0001d);
+                3.0d, CatalogResolver.score(simplified) - CatalogResolver.score(traditional),
+                0.0001d);
         assertEquals("the Simplified edition must be elected",
                 simplified.candidateId, CatalogResolver.resolve(
                         Arrays.asList(traditional, simplified), null,

@@ -3,6 +3,7 @@ package com.spotifyplusplus;
 import com.spotifyplusplus.lyrics.language.KoreanDisplayMode;
 import com.spotifyplusplus.settings.values.AiButtonBehavior;
 import com.spotifyplusplus.settings.values.AiDeepSeekReasoning;
+import com.spotifyplusplus.settings.values.AiGatewayReasoning;
 import com.spotifyplusplus.settings.values.AiPronunciationMode;
 import com.spotifyplusplus.settings.values.AiPronunciationSource;
 import com.spotifyplusplus.settings.values.AiProviderChoice;
@@ -132,6 +133,14 @@ public final class Settings {
     // follow by itself after the delay below.
     public static final Setting<Boolean> AUTO_RESUME_FOLLOW = boolSetting(false,
             "lyric_auto_resume_follow", LYRICS, "Auto-resume lyric follow", true
+    );
+
+    // While a song plays, the queue's head is fetched into the catalog ahead of time, so the next
+    // song renders from storage instead of starting its search on an empty screen. Off restores
+    // the previous behaviour exactly: nothing is sampled and no request is made for a song that
+    // is not playing yet.
+    public static final Setting<Boolean> PREFETCH_NEXT_SONG = boolSetting(false,
+            "lyrics_prefetch_next_song", LYRICS, "Prefetch next song", true
     );
 
 
@@ -807,6 +816,15 @@ public final class Settings {
     public static final Setting<String> AI_DEEPSEEK_REASONING = enumSetting(false,
             "ai_deepseek_reasoning", AI, "DeepSeek reasoning",
             AiDeepSeekReasoning.class
+    );
+
+    // How much reasoning a self-supplied OpenAI-compatible gateway is asked to buy. Internal
+    // rather than a registry row because its row lives in the AI card's dynamic block, next to the
+    // endpoint it only makes sense for: the block already renders the key, the model and the setup
+    // state, and the row's visibility rule (the custom provider choice) is one of that block's own
+    // state reads. The choice still has one owner, and the value is still the schema's.
+    public static final Setting<String> AI_GATEWAY_REASONING = internalEnumSetting(false,
+            "ai_gateway_reasoning", "Gateway reasoning", AiGatewayReasoning.class
     );
 
     public static final Setting<String> AI_TRANSLATION_MODE = enumSetting(false,

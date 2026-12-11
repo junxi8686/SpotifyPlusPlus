@@ -269,6 +269,11 @@ public class NativeSpicyLyricsHook extends SpotifyHook implements LyricsHost {
     }
 
     @Override
+    public void importLocalLyrics(java.io.File file, CatalogActionCallback callback) {
+        lyricsSessionManager.importLocalTtml(file, callback);
+    }
+
+    @Override
     public void checkOtherCatalogSources(CatalogActionCallback callback) {
         lyricsSessionManager.checkOtherCatalogSources(callback);
     }

@@ -98,7 +98,7 @@ public final class LyricsDocumentProcessor {
         LyricsRenderConfig render = LyricsRenderConfig.read(context, config);
         RomanizationOptions options = new RomanizationOptions(render.defaultChineseMode,
                 render.koreanMode, render.chineseTones, render.defaultCyrillicMode,
-                render.cyrillicKeepSigns);
+                render.cyrillicKeepSigns).forDocument(doc);
         return soundConfigId(context, options,
                 effectiveSourceLanguage(config, doc == null ? "" : doc.language));
     }

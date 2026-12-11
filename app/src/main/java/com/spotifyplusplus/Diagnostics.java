@@ -82,7 +82,11 @@ public final class Diagnostics {
         if (error == null) return;
         String safeComponent = sanitize(component);
         String safeOperation = sanitize(operation);
-        String key = safeComponent + "|" + safeOperation + "|" + error.getClass().getName();
+        // Storage failures name no file and no row, so the class name alone has never been enough to
+        // find one. Carry the two topmost frames that belong to this module; they are code, not data.
+        String where = firstOwnFrame(error);
+        String operationWithWhere = where.isEmpty() ? safeOperation : safeOperation + " @ " + where;
+        String key = safeComponent + "|" + operationWithWhere + "|" + error.getClass().getName();
         long now = System.currentTimeMillis();
         Long last = LAST_LOG_AT_MS.get(key);
         if (last != null && now - last < MIN_LOG_INTERVAL_MS) return;
@@ -105,5 +109,20 @@ public final class Diagnostics {
         String stripped = value.replaceAll("[\\r\\n\\t]+", " ").trim();
         if (stripped.length() > 96) return stripped.substring(0, 96) + "…";
         return stripped;
+    }
+
+    /** The first two stack frames inside this module, or empty when the throwable has none. */
+    private static String firstOwnFrame(Throwable error) {
+        StackTraceElement[] trace = error.getStackTrace();
+        if (trace == null) return "";
+        StringBuilder out = new StringBuilder();
+        for (StackTraceElement frame : trace) {
+            String cls = frame.getClassName();
+            if (!cls.startsWith("com.spotifyplusplus")) continue;
+            if (out.length() > 0) out.append(" <- ");
+            out.append(cls.substring(cls.lastIndexOf('.') + 1)).append(':').append(frame.getLineNumber());
+            if (out.indexOf("<-") > 0) break;
+        }
+        return out.toString();
     }
 }

@@ -124,6 +124,28 @@ public final class SettingRowFactory {
         if (!unavailable) row.setOnClickListener(v -> host.openSelector(setting, values, value));
     }
 
+    /**
+     * A selector-shaped row whose target is a whole page rather than one option list. Kept here
+     * beside {@link #selectorRow} so the two read as the same row with a different destination.
+     */
+    public void pageRow(LinearLayout content, final Settings.StringSetting setting,
+                        String summaryOverride, final Runnable onOpen) {
+        PanelStyle style = host.style();
+        LinearLayout row = style.newRow(content);
+        row.setTag(PanelTags.row(setting));
+        boolean unavailable = host.unavailable(setting);
+        String summary = summaryOverride != null ? summaryOverride
+                : host.labelFor(setting, host.store().get(setting));
+        TextView value = style.titleColumn(row, host.strings().setting(setting),
+                unavailable ? host.unavailableSummary(setting) : summary);
+        style.applyRowLead(row, setting.key);
+        if (!unavailable) value.setTextColor(PanelStyle.COL_ACCENT);
+        row.addView(style.kindView(Kind.CHEVRON_RIGHT, PanelStyle.COL_SECTION, 18),
+                new LinearLayout.LayoutParams(style.dp(24), style.dp(30)));
+        row.setEnabled(!unavailable);
+        if (!unavailable) row.setOnClickListener(v -> onOpen.run());
+    }
+
     /** The chosen window shape, drawn: follows the value as it changes (the summary is rewritten
      *  in place when an option is picked, so that is what it listens to). */
     private void addShapePreview(LinearLayout row, Settings.StringSetting setting, TextView value) {

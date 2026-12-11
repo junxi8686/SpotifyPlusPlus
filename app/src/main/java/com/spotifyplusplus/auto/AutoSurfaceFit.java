@@ -16,6 +16,12 @@ final class AutoSurfaceFit {
 
     static boolean secondaryAllowed(String target) { return "player-full".equals(target); }
 
+    /** Duet columns exist on the projected lyric surfaces, never on weather or diagnostics cards. */
+    static boolean duetAllowed(String target) { return "player".equals(target) || "player-full".equals(target); }
+
+    /** A duet caps each section's extra rows at one line so the pair fits without shrinking text. */
+    static int secondaryLineCap(boolean duet) { return duet ? 1 : 2; }
+
     static float dotAlpha(com.spotifyplusplus.lyrics.AppliedLine timing, long positionMs, int dot) {
         if (timing == null || dot < 0 || dot >= timing.words.size()) return .35f;
         com.spotifyplusplus.lyrics.SyllableSegment step = timing.words.get(dot);

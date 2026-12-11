@@ -4,6 +4,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteException;
 import android.database.sqlite.SQLiteOpenHelper;
 
 import com.spotifyplusplus.Diagnostics;
@@ -90,6 +91,40 @@ public final class CatalogStore {
     }
 
     /**
+     * The writable database, recreated once if the file cannot be opened.
+     *
+     * <p>A SQLite file inside another app's process can end up unreadable - a partial write, a
+     * process kill mid-transaction, a WAL left behind by an earlier build. Every catalog feature
+     * then reports a storage failure and the source picker says nothing was saved, which is what
+     * the owner saw on device. Losing a cache is recoverable; refusing every write is not, so the
+     * first open failure drops the file and tries once more.
+     */
+    private static SQLiteDatabase openDb(Context context) {
+        try {
+            return helper(context).getWritableDatabase();
+        } catch (SQLiteException first) {
+            recover(context, first);
+            return helper(context).getWritableDatabase();
+        }
+    }
+
+    private static void recover(Context context, Throwable cause) {
+        synchronized (CatalogStore.class) {
+            try {
+                if (helper != null) helper.close();
+            } catch (Throwable ignored) {
+            }
+            helper = null;
+            Context target = context.getApplicationContext();
+            try {
+                (target == null ? context : target).deleteDatabase(CatalogSchema.DATABASE);
+            } catch (Throwable ignored) {
+            }
+        }
+        Diagnostics.warn("CatalogStore", "database-recreated", cause);
+    }
+
+    /**
      * Reads, decides, and writes one track atomically. A refused decision writes nothing and
      * reports {@code committed=false} with the unchanged resolution; a storage failure rolls back
      * every part of the change.
@@ -101,7 +136,7 @@ public final class CatalogStore {
         CatalogState before = null;
         CatalogChange change = null;
         try {
-            SQLiteDatabase db = helper(context).getWritableDatabase();
+            SQLiteDatabase db = openDb(context);
             db.beginTransaction();
             try {
                 before = readState(db, trackId);
@@ -129,7 +164,7 @@ public final class CatalogStore {
     public static CatalogState state(Context context, String trackId) {
         if (context == null || trackId == null || trackId.isEmpty()) return CatalogState.empty(trackId);
         try {
-            SQLiteDatabase db = helper(context).getWritableDatabase();
+            SQLiteDatabase db = openDb(context);
             // Expired SpicyLyrics.org rows are dropped on read as well as by the retention alarm:
             // the alarm can be killed by the system, and a read that returned an expired row
             // would hand the renderer lyrics the source rules say are out of date.
@@ -289,7 +324,7 @@ public final class CatalogStore {
     public static long deleteTrack(Context context, String trackId) {
         if (context == null || trackId == null || trackId.isEmpty()) return 0L;
         try {
-            SQLiteDatabase db = helper(context).getWritableDatabase();
+            SQLiteDatabase db = openDb(context);
             long bytes = CatalogStorage.estimateTrackBytes(db, trackId);
             db.beginTransaction();
             try {
@@ -321,7 +356,7 @@ public final class CatalogStore {
     public static boolean clearAll(Context context) {
         if (context == null) return false;
         try {
-            SQLiteDatabase db = helper(context).getWritableDatabase();
+            SQLiteDatabase db = openDb(context);
             db.beginTransaction();
             try {
                 db.delete(CatalogSchema.TABLE_CANDIDATES, null, null);
@@ -351,7 +386,7 @@ public final class CatalogStore {
     public static int pruneExpiredOrg(Context context) {
         if (context == null) return -1;
         try {
-            SQLiteDatabase db = helper(context).getWritableDatabase();
+            SQLiteDatabase db = openDb(context);
             int removed = purgeExpiredSpicy(db, System.currentTimeMillis());
             try (Cursor ignored = db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null)) {
                 // Active readers may postpone truncation; later maintenance retries it.
@@ -444,7 +479,7 @@ public final class CatalogStore {
             row.put("payload", payload);
             row.put("payload_bytes", payload.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
             row.put("updated_at_ms", System.currentTimeMillis());
-            helper(context).getWritableDatabase()
+            openDb(context)
                     .replaceOrThrow(CatalogSchema.TABLE_ARTIFACTS, null, row);
             return true;
         } catch (Throwable t) {
@@ -457,7 +492,7 @@ public final class CatalogStore {
     public static boolean deleteArtifacts(Context context, ArtifactKind kind) {
         if (context == null || kind == null) return false;
         try {
-            helper(context).getWritableDatabase().delete(CatalogSchema.TABLE_ARTIFACTS,
+            openDb(context).delete(CatalogSchema.TABLE_ARTIFACTS,
                     "kind = ?", new String[]{kind.name()});
             return true;
         } catch (Throwable t) {
@@ -490,7 +525,7 @@ public final class CatalogStore {
         try {
             // Same read-path sweep as state(): a pin resolved by id must not return an
             // expired SpicyLyrics.org row the retention rules have already retired.
-            SQLiteDatabase db = helper(context).getWritableDatabase();
+            SQLiteDatabase db = openDb(context);
             purgeExpiredSpicy(db, System.currentTimeMillis());
             try (Cursor cursor = db.query(
                     CatalogSchema.TABLE_CANDIDATES, CANDIDATE_COLUMNS, "candidate_id = ?",

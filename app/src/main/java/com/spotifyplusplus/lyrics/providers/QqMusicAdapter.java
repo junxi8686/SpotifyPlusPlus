@@ -5,10 +5,12 @@ import android.net.Uri;
 
 import com.spotifyplusplus.SpotifyTrack;
 import com.spotifyplusplus.lyrics.Json;
+import com.spotifyplusplus.lyrics.LyricResponseReader;
 import com.spotifyplusplus.lyrics.LyricsDocument;
 import com.spotifyplusplus.lyrics.ai.AiLyricCandidateArbiter;
 import com.spotifyplusplus.lyrics.catalog.CatalogAdapters;
 import com.spotifyplusplus.lyrics.catalog.CatalogSource;
+import com.spotifyplusplus.lyrics.catalog.ProviderFailure;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -176,7 +178,7 @@ public final class QqMusicAdapter {
                 fetchLyric(context, track, queryTrack, substituted, generation, carried, callback);
                 return;
             }
-            fail(context, track, callback, "QQ Music empty");
+            failMissing(context, track, callback, "QQ Music empty");
             return;
         }
         String query = queries.get(index);
@@ -225,11 +227,12 @@ public final class QqMusicAdapter {
                     if (!response.isSuccessful() || response.body() == null) {
                         trace("qq response id=" + requestId + " outcome=http-" + response.code()
                                 + " ms=" + elapsed(startedAtMs));
-                        fail(context, track, callback,
+                        failHttp(context, track, callback, response.code(),
                                 "QQ Music search HTTP " + response.code());
                         return;
                     }
-                    String body = response.body().string();
+                    String body = LyricResponseReader.read(response.body(),
+                            LyricResponseReader.SEARCH_BYTES);
                     int searchCode = searchServiceCode(body);
                     JsonArray hits = searchCode == 0 ? songsArray(body) : null;
                     String title = queryTrack == null ? null : queryTrack.title;
@@ -282,7 +285,7 @@ public final class QqMusicAdapter {
                                     carried, callback);
                             return;
                         }
-                        fail(context, track, callback, "QQ Music empty");
+                        failMissing(context, track, callback, "QQ Music empty");
                         return;
                     }
                     List<QqSongRanker.Candidate> best = betterOf(carried, songs);
@@ -295,8 +298,8 @@ public final class QqMusicAdapter {
                             karaokeOriginalLyrics, callback, queries,
                             index + 1, best);
                 } catch (Throwable t) {
-                    fail(context, track, callback,
-                            "QQ Music search parse failed: " + safe(t.getMessage()));
+                    fail(context, track, callback, ProviderFailure.from(t,
+                            "QQ Music search parse failed: " + safe(t.getMessage())));
                 }
             }
         });
@@ -320,20 +323,8 @@ public final class QqMusicAdapter {
             lineFallback.run();
             return;
         }
-        tryWordChain(context, track, queryTrack, substituted, generation, wordIds, 0, callback,
-                lineFallback);
-    }
-
-    private void tryWordChain(Context context, SpotifyTrack track, SpotifyTrack queryTrack,
-                              boolean substituted, int generation, List<Long> ids, int index,
-                              LyricsRepository.ResultCallback callback, Runnable lineFallback) {
-        if (index >= ids.size()) {
-            lineFallback.run();
-            return;
-        }
-        fetchWordLyric(context, track, queryTrack, substituted, generation, ids.get(index),
-                callback, () -> tryWordChain(context, track, queryTrack, substituted, generation,
-                        ids, index + 1, callback, lineFallback));
+        WordLyricChain.run(wordIds, (songId, next) -> fetchWordLyric(context, track, queryTrack,
+                substituted, generation, songId, callback, next), lineFallback);
     }
 
     private void fetchWordLyric(Context context, SpotifyTrack track, SpotifyTrack queryTrack,
@@ -362,7 +353,8 @@ public final class QqMusicAdapter {
                         fallback.run();
                         return;
                     }
-                    String raw = response.body().string();
+                    String raw = LyricResponseReader.read(response.body(),
+                            LyricResponseReader.LYRIC_BYTES);
                     LyricsDocument doc = parser.parseQqWordLyrics(context, queryTrack, raw);
                     if (doc == null || doc.lines.isEmpty()) {
                         fallback.run();
@@ -404,11 +396,12 @@ public final class QqMusicAdapter {
             @Override public void onResponse(Call call, Response response) throws IOException {
                 try (Response ignored = response) {
                     if (!response.isSuccessful() || response.body() == null) {
-                        fail(context, track, callback,
+                        failHttp(context, track, callback, response.code(),
                                 "QQ Music lyric HTTP " + response.code());
                         return;
                     }
-                    String raw = response.body().string();
+                    String raw = LyricResponseReader.read(response.body(),
+                            LyricResponseReader.LYRIC_BYTES);
                     if (raw.startsWith(callbackName + "(")) {
                         raw = raw.substring(callbackName.length() + 1);
                         if (raw.endsWith(")")) raw = raw.substring(0, raw.length() - 1);
@@ -416,13 +409,13 @@ public final class QqMusicAdapter {
                     LyricsDocument doc = parser.parseQqMusicLyrics(context, queryTrack, raw);
                     doc.generation = generation;
                     if (doc.lines.isEmpty()) {
-                        fail(context, track, callback, "QQ Music empty");
+                        failMissing(context, track, callback, "QQ Music empty");
                         return;
                     }
                     succeed(context, track, doc, substituted, songMid, raw, callback);
                 } catch (Throwable t) {
-                    fail(context, track, callback,
-                            "QQ Music lyric parse failed: " + safe(t.getMessage()));
+                    fail(context, track, callback, ProviderFailure.from(t,
+                            "QQ Music lyric parse failed: " + safe(t.getMessage())));
                 }
             }
         });
@@ -444,8 +437,25 @@ public final class QqMusicAdapter {
 
     private void fail(Context context, SpotifyTrack track,
                       LyricsRepository.ResultCallback callback, String error) {
-        CatalogAdapters.recordError(context, CatalogSource.SourceId.QQ, track, error);
-        callback.onError(error);
+        fail(context, track, callback, ProviderFailure.transientError(error));
+    }
+
+    /** The provider answered and has nothing: a durable miss, chosen here and not by the text. */
+    private void failMissing(Context context, SpotifyTrack track,
+                             LyricsRepository.ResultCallback callback, String error) {
+        fail(context, track, callback, ProviderFailure.notFound(error));
+    }
+
+    /** The real response code: 404 is a miss, every other code is worth retrying. */
+    private void failHttp(Context context, SpotifyTrack track,
+                          LyricsRepository.ResultCallback callback, int statusCode, String error) {
+        fail(context, track, callback, ProviderFailure.httpError(statusCode, error));
+    }
+
+    private void fail(Context context, SpotifyTrack track,
+                      LyricsRepository.ResultCallback callback, ProviderFailure failure) {
+        CatalogAdapters.recordError(context, CatalogSource.SourceId.QQ, track, failure);
+        callback.onError(failure.message);
     }
 
     /** A search line, written through the same guard as every other trace in this path. */

@@ -43,6 +43,8 @@ public final class CatalogPickerModel {
         ACTION_CHECK_ALL,
         /** Opens a field for a phrase to search with, in place of the track's own metadata. */
         ACTION_MANUAL_SEARCH,
+        /** Opens the system document picker for the owner's own {@code .ttml} file. */
+        ACTION_IMPORT,
         ACTION_DELETE_TRACK
     }
 
@@ -189,6 +191,20 @@ public final class CatalogPickerModel {
                 t.get("picker_row_manual_search_detail",
                         "Type the title as the other app spells it"),
                 false, false, false, DataMark.NONE, "", null));
+        // The owner's own file. It is the only row that stores lyrics this build did not fetch,
+        // so it says whether that file is the one on screen - and what timing it carries, which
+        // is the one thing a hand-authored TTML can get wrong in a way nothing else reports.
+        CatalogCandidate local = bestBySource.get(SourceId.LOCAL);
+        boolean localSeated = local != null && ((manual && selection != null
+                && selection.sourceId == SourceId.LOCAL)
+                || (!manual && winnerSource == SourceId.LOCAL));
+        String importDetail = t.get("source_picker_import_detail",
+                "Pick a .ttml file from this device");
+        if (local != null) importDetail = importDetail + " · " + displayTiming(local, t);
+        rows.add(new Row(RowKind.ACTION_IMPORT,
+                t.get("source_picker_import", "Import lyrics…"), importDetail,
+                localSeated, local != null, false, DataMark.NONE,
+                local == null ? "" : local.candidateId, null));
         rows.add(new Row(RowKind.ACTION_DELETE_TRACK,
                 t.get("picker_row_clear", "Clear saved lyrics"),
                 t.get("picker_row_clear_detail", "stored candidates and states"),
@@ -310,8 +326,11 @@ public final class CatalogPickerModel {
     static ProviderStatus storedStatus(CatalogPolicy policy, CatalogCandidate candidate,
                                        ProviderStatus attempted) {
         if (candidate == null || candidate.normalizedDocument.isEmpty()) return attempted;
-        boolean displayable = policy == null ? candidate.hasValidProviderTiming()
-                : policy.eligibleForDisplay(candidate);
+        // A stored document with a valid timeline answers the row's question - does this source
+        // have lyrics for this track - whatever the last attempt returned and whatever the policy
+        // says about showing it. The policy decides the seat, not whether the source delivered.
+        boolean displayable = candidate.hasValidProviderTiming()
+                || (policy != null && policy.eligibleForDisplay(candidate));
         return displayable ? ProviderStatus.AVAILABLE : attempted;
     }
 

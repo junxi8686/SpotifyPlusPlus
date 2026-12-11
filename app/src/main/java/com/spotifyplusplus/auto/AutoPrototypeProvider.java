@@ -15,12 +15,14 @@ public final class AutoPrototypeProvider extends ContentProvider {
     public static final Uri URI = Uri.parse("content://com.spotifyplusplus.autoprototype/session");
     private Bundle state = new Bundle();
     private Bundle host = new Bundle();
+    private final AutoHostDemand hostDemand = new AutoHostDemand();
     private boolean enabled, stress;
 
     @Override public boolean onCreate() {
         instance = this;
-        getContext().grantUriPermission("com.spotify.music", URI, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        getContext().grantUriPermission("com.google.android.projection.gearhead", URI, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        // Package updates clear the module's URI visibility grant; re-grant on the application
+        // context so a Spotify or Gearhead update reconnects without a module restart.
+        AutoBridgeAccess.grant(getContext());
         enabled = getContext().getSharedPreferences("auto-prototype", 0).getBoolean("enabled", false);
         return true;
     }
@@ -62,12 +64,15 @@ public final class AutoPrototypeProvider extends ContentProvider {
                     clean.putBundle("next", sanitizeRow(next));
                     clean.putLong("nextAtMs", extras.getLong("nextAtMs"));
                 }
+                Bundle duet = extras.getBundle("duet");
+                if (duet != null) clean.putBundle("duet", sanitizeRow(duet));
                 state = clean;
                 state.putLong("receivedAt", SystemClock.elapsedRealtime());
             }
         } else if ("host".equals(method)) {
             if (!auto) throw new SecurityException("Android Auto host required");
             host = extras == null ? new Bundle() : new Bundle(extras);
+            hostDemand.update(host.getBoolean("connected"), SystemClock.elapsedRealtime());
         } else if (!"state".equals(method) && !"status".equals(method)) {
             throw new IllegalArgumentException("Unknown command");
         }
@@ -80,7 +85,16 @@ public final class AutoPrototypeProvider extends ContentProvider {
         reply.putLong("positionMs", AutoPrototypePolicy.position(state.getLong("positionMs"),
                 state.getLong("sampledAt"), state.getBoolean("playing"), state.getDouble("playbackRate", 1d), SystemClock.elapsedRealtime()));
         reply.putBoolean("enabled", enabled);
+        reply.putBoolean("hostActive", hostDemand.active(SystemClock.elapsedRealtime()));
+        reply.putBoolean("hostDemand", hostDemand.connected());
         reply.putBoolean("stress", stress);
+        android.content.Context context = getContext();
+        reply.putString("featureDuetView", context == null ? ""
+                : context.getString(com.spotifyplusplus.R.string.auto_feature_duet_view));
+        reply.putString("featureWordAnimation", context == null ? ""
+                : context.getString(com.spotifyplusplus.R.string.auto_feature_word_animation));
+        reply.putString("featureSymbolCache", context == null ? ""
+                : context.getString(com.spotifyplusplus.R.string.auto_feature_symbol_cache));
         Bundle displaySettings = new Bundle();
         AutoDisplaySettings.sanitize(state, displaySettings);
         reply.putString("displaySettings", displaySettings.toString());
@@ -99,6 +113,17 @@ public final class AutoPrototypeProvider extends ContentProvider {
     }
     /** Prefetched rows may replace row content, never session metadata or display settings. */
     static Bundle sanitizeRow(Bundle extras) {
+        Bundle clean = sanitize(extras);
+        for (String key : new java.util.ArrayList<>(clean.keySet())) {
+            if (!isRowKey(key)) clean.remove(key);
+        }
+        // One duet companion level travels with its row; deeper nesting is stripped.
+        Bundle duet = extras.getBundle("duet");
+        if (duet != null) clean.putBundle("duet", sanitizeRowShallow(duet));
+        return clean;
+    }
+
+    private static Bundle sanitizeRowShallow(Bundle extras) {
         Bundle clean = sanitize(extras);
         for (String key : new java.util.ArrayList<>(clean.keySet())) {
             if (!isRowKey(key)) clean.remove(key);

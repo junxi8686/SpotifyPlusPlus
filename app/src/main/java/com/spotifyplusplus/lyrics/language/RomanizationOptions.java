@@ -1,6 +1,7 @@
 package com.spotifyplusplus.lyrics.language;
 
 import com.spotifyplusplus.SpotifyPlusConfig;
+import com.spotifyplusplus.lyrics.LyricsDocument;
 
 /**
  * Immutable bundle of the per-render romanization choices, threaded through the romanize +
@@ -17,8 +18,8 @@ public final class RomanizationOptions {
 
     public RomanizationOptions(String chineseMode, String koreanMode, boolean chineseTones,
                                String cyrillicMode, boolean cyrillicKeepSigns) {
-        this.chineseOutputStyle = ChineseOutputStyle.fromSetting(chineseMode);
         this.chineseMode = canonicalChineseMode(chineseMode);
+        this.chineseOutputStyle = available(this.chineseMode, ChineseOutputStyle.fromSetting(chineseMode));
         this.koreanMode = "Off".equals(koreanMode) ? "Off" : KoreanDisplayMode.valueOfSetting(koreanMode);
         this.chineseTones = chineseTones;
         this.cyrillicMode = cyrillicMode;
@@ -28,13 +29,25 @@ public final class RomanizationOptions {
     public RomanizationOptions(String chineseMode, String koreanMode, boolean chineseTones,
                                String cyrillicMode, boolean cyrillicKeepSigns,
                                ChineseOutputStyle chineseOutputStyle) {
-        this.chineseOutputStyle = chineseOutputStyle == null
-                ? ChineseOutputStyle.fromSetting(chineseMode) : chineseOutputStyle;
         this.chineseMode = canonicalChineseMode(chineseMode);
+        this.chineseOutputStyle = available(this.chineseMode, chineseOutputStyle == null
+                ? ChineseOutputStyle.fromSetting(chineseMode) : chineseOutputStyle);
         this.koreanMode = "Off".equals(koreanMode) ? "Off" : KoreanDisplayMode.valueOfSetting(koreanMode);
         this.chineseTones = chineseTones;
         this.cyrillicMode = cyrillicMode;
         this.cyrillicKeepSigns = cyrillicKeepSigns;
+    }
+
+    /**
+     * Resolves the automatic Chinese preset once for one document.
+     *
+     * <p>Only the Chinese auto values are resolved here: this tree has no Cyrillic auto preset, so
+     * the Cyrillic half of the upstream resolver has no counterpart to map onto.
+     */
+    public RomanizationOptions forDocument(LyricsDocument doc) {
+        if (!ChineseAutoMode.isAuto(chineseMode)) return this;
+        return new RomanizationOptions(ChineseAutoMode.resolve(chineseMode, doc), koreanMode,
+                chineseTones, cyrillicMode, cyrillicKeepSigns, chineseOutputStyle);
     }
 
     public static final RomanizationOptions DEFAULTS = new RomanizationOptions(
@@ -49,6 +62,7 @@ public final class RomanizationOptions {
                 + (chineseOutputStyle == ChineseOutputStyle.EZA ? "@"
                     + ("jyutping".equals(chineseMode) ? ChineseOutputStyle.CANTONESE_REVISION
                     : ChineseOutputStyle.REVISION) : "")
+                + "|zhuyin=" + ZhuyinResolver.REVISION
                 + (KoreanDisplayMode.VN_PRONUNCIATION.value.equals(koreanMode)
                     ? "|krStyle=eza@" + ChineseOutputStyle.REVISION : "")
                 + "|tn=" + (chineseTones ? 1 : 0)
@@ -58,6 +72,18 @@ public final class RomanizationOptions {
 
     private static String n(String s) {
         return s == null ? "" : s;
+    }
+
+    /**
+     * Mandarin eza式 needs the language model pack. Without it the row shows Standard Pinyin, and
+     * the cache key says so, so installing the pack recomputes the row in eza式.
+     */
+    private static ChineseOutputStyle available(String canonicalMode, ChineseOutputStyle style) {
+        if (style == ChineseOutputStyle.EZA && SpotifyPlusConfig.CHINESE_MODE_PINYIN.equals(canonicalMode)
+                && !MandarinReadings.available()) {
+            return ChineseOutputStyle.CANONICAL;
+        }
+        return style;
     }
 
     private static String canonicalChineseMode(String mode) {

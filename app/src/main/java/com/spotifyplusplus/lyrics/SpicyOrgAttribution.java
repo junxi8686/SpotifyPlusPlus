@@ -55,7 +55,7 @@ public final class SpicyOrgAttribution {
         if (provider.toLowerCase(java.util.Locale.ROOT).endsWith(" cache")) {
             provider = provider.substring(0, provider.length() - " cache".length()).trim();
         }
-        return provider.isEmpty() ? "unknown" : provider;
+        return provider.isEmpty() ? "Spotify++" : provider;
     }
 
     /**

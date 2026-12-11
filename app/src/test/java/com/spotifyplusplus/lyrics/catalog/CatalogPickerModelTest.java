@@ -217,7 +217,7 @@ public class CatalogPickerModelTest {
         // matching CatalogPolicy.automaticOrder() and the DEFAULT_ORDER in
         // LyricsSourcePreferences. Apple Music is a selectable source again (owner decision,
         // 2026-10-29), restored to upstream v2.1.4's table.
-        assertEquals(1 + 7 + 2, rows.size());
+        assertEquals(1 + 7 + 3, rows.size());
         assertEquals("Auto · nothing stored yet", rows.get(0).title);
         // The Auto row carries its state in the title and the selected-green colour only. No
         // subtitle in any state, so no state text can be parked in this menu again.
@@ -232,8 +232,13 @@ public class CatalogPickerModelTest {
         // Indices follow the seven source rows plus the Auto row.
         assertEquals(RowKind.ACTION_MANUAL_SEARCH, rows.get(8).kind);
         assertEquals("Search by name…", rows.get(8).title);
-        assertEquals(RowKind.ACTION_DELETE_TRACK, rows.get(9).kind);
-        assertEquals("Clear saved lyrics", rows.get(9).title);
+        // The owner's own TTML file sits between the two actions: it stores lyrics rather than
+        // fetching them, and it is the only row that can put text on screen no provider sent.
+        assertEquals(RowKind.ACTION_IMPORT, rows.get(9).kind);
+        assertEquals("Import lyrics…", rows.get(9).title);
+        assertEquals(false, rows.get(9).stored);
+        assertEquals(RowKind.ACTION_DELETE_TRACK, rows.get(10).kind);
+        assertEquals("Clear saved lyrics", rows.get(10).title);
     }
 
     @Test

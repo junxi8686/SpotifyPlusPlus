@@ -20,14 +20,31 @@ public final class AiProviderRequest {
     /** Normalized steering, or empty when the request carries none. */
     public final String instructions;
     public final List<AiRequestItem> items;
+    /**
+     * Reasoning effort the owner chose for a self-supplied gateway, or empty when none was asked
+     * for.
+     *
+     * <p>Carried, never serialized: it changes the request <em>body</em> (the adapter's
+     * {@code reasoning} object) and the configuration identity the answer is cached under, not one
+     * byte of the user turn the model reads. Keeping it off the wire is what lets a repair resend
+     * the same turn unchanged while the effort is still accounted for.
+     */
+    public final String reasoningEffort;
 
     public AiProviderRequest(AiLyricContext context, String target, String instructions,
                              List<AiRequestItem> items) {
+        this(context, target, instructions, items, "");
+    }
+
+    /** As above, with the reasoning effort a self-supplied gateway was asked for. */
+    public AiProviderRequest(AiLyricContext context, String target, String instructions,
+                             List<AiRequestItem> items, String reasoningEffort) {
         this.context = AiLyricContext.normalize(context);
         this.target = AiText.nz(target);
         this.instructions = AiText.nz(instructions);
         this.items = Collections.unmodifiableList(
                 new ArrayList<>(items == null ? Collections.<AiRequestItem>emptyList() : items));
+        this.reasoningEffort = AiText.nz(reasoningEffort);
     }
 
     public String toJson() {

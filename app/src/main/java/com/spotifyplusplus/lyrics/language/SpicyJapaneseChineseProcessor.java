@@ -10,6 +10,9 @@ import net.sourceforge.pinyin4j.format.HanyuPinyinOutputFormat;
 import net.sourceforge.pinyin4j.format.HanyuPinyinToneType;
 import net.sourceforge.pinyin4j.format.HanyuPinyinVCharType;
 
+import com.spotifyplusplus.lyrics.language.mandarin.MandarinEza;
+import com.spotifyplusplus.lyrics.language.mandarin.MandarinReadingLine;
+
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -780,6 +783,24 @@ public final class SpicyJapaneseChineseProcessor {
      */
     public static String romanizeChineseLine(String text, String mode, boolean tones,
                                              ChineseOutputStyle style) {
+        if (ZhuyinResolver.contains(text)) {
+            return ZhuyinResolver.join(chineseReadingParts(text, mode, tones, style));
+        }
+        return romanizeChineseBase(text, mode, tones, style);
+    }
+
+    /**
+     * Authored Zhuyin runs resolved to syllables, then spelled in the configured style. The
+     * returned parts keep the source ranges so a provider segment can own its own reading.
+     */
+    public static List<ZhuyinResolver.Part> chineseReadingParts(String text, String mode,
+                                                               boolean tones, ChineseOutputStyle style) {
+        return ZhuyinResolver.renderParts(text, tones, style == ChineseOutputStyle.EZA,
+                part -> romanizeChineseBase(part, mode, tones, style));
+    }
+
+    private static String romanizeChineseBase(String text, String mode, boolean tones,
+                                              ChineseOutputStyle style) {
         String effectiveMode = mode == null ? "" : mode.toLowerCase(Locale.ROOT)
                 .replace("-eza", "").replace("_eza", "");
         if ("jyutping".equalsIgnoreCase(effectiveMode)
@@ -1371,7 +1392,7 @@ public final class SpicyJapaneseChineseProcessor {
     }
 
     private static char orthographicLongVowel(char prevKatakana) {
-        char hira = prevKatakana >= 'ァ' && prevKatakana <= 'ヶ' ? (char) (prevKatakana - 0x60) : prevKatakana;
+        char hira = Kana.hiragana(prevKatakana);
         String mapped = KANA.get(String.valueOf(hira));
         if (mapped == null || mapped.isEmpty()) return 0;
         switch (mapped.charAt(mapped.length() - 1)) {
@@ -2033,6 +2054,23 @@ public final class SpicyJapaneseChineseProcessor {
         return out.toString();
     }
 
+    /**
+     * One authored numbered spelling ({@code ni3}) as the row shows it.
+     *
+     * <p>Authored syllables come from {@code ZhuyinResolver}, not from pinyin4j: the {@code ê}
+     * final has no tone-digit form in pinyin4j, so it takes its own mark or stays bare.
+     */
+    static String formatAuthoredPinyin(String numbered, boolean tones) {
+        if (isBlank(numbered)) return "";
+        if (tones && numbered.startsWith("ê")) {
+            int tone = numbered.charAt(numbered.length() - 1) - '0';
+            String mark = tone == 1 ? "\u0304" : tone == 2 ? "\u0301"
+                    : tone == 3 ? "\u030c" : tone == 4 ? "\u0300" : "";
+            return Normalizer.normalize("ê" + mark, Normalizer.Form.NFC);
+        }
+        return tones ? numberedPinyinToToneMark(numbered) : stripPinyinToneNumber(numbered);
+    }
+
     private static String stripPinyinToneNumber(String syllable) {
         return syllable.replaceAll("[1-5]$", "");
     }
@@ -2549,14 +2587,7 @@ public final class SpicyJapaneseChineseProcessor {
     }
 
     private static String kataToHira(String text) {
-        String input = safe(text);
-        StringBuilder out = new StringBuilder();
-        for (int i = 0; i < input.length(); i++) {
-            char c = input.charAt(i);
-            if (c >= 'ァ' && c <= 'ヶ') out.append((char) (c - 0x60));
-            else out.append(c);
-        }
-        return out.toString();
+        return Kana.toHiragana(safe(text));
     }
 
     private static List<String> splitKanaEvenly(String kana, int count) {
@@ -2638,8 +2669,7 @@ public final class SpicyJapaneseChineseProcessor {
     }
 
     private static char normalizeKana(char c) {
-        if (c >= 'ァ' && c <= 'ヶ') return (char) (c - 0x60);
-        return c;
+        return Kana.hiragana(c);
     }
 
     private static void appendLongVowel(StringBuilder out) {

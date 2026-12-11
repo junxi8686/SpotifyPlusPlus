@@ -163,20 +163,31 @@ public final class TranslationConfigIdentityTest {
     }
 
     @Test public void romanizationCacheKeysPreserveUnchangedReadingSystems() {
-        assertEquals("cn=pinyin|kr=rrStandard|cnStyle=canonical|tn=0|cy=Russian|cs=0",
+        assertEquals("cn=pinyin|kr=rrStandard|cnStyle=canonical|zhuyin=zhuyin-2026-11-18.2"
+                        + "|tn=0|cy=Russian|cs=0",
                 RomanizationOptions.DEFAULTS.cacheKey());
-        assertEquals("cn=jyutping|kr=Off|cnStyle=canonical|tn=1|cy=Ukrainian|cs=1",
+        assertEquals("cn=jyutping|kr=Off|cnStyle=canonical|zhuyin=zhuyin-2026-11-18.2"
+                        + "|tn=1|cy=Ukrainian|cs=1",
                 new RomanizationOptions("jyutping", "Off", true, "Ukrainian", true)
                         .cacheKey());
         assertEquals("cn=pinyin|kr=vnPronunciation|cnStyle=canonical"
+                        + "|zhuyin=zhuyin-2026-11-18.2"
                         + "|krStyle=eza@eza-2026-10-08.1|tn=0|cy=Russian|cs=0",
                 new RomanizationOptions("pinyin", "vnPronunciation", false, "Russian", false)
                         .cacheKey());
-        assertEquals("cn=pinyin|kr=rrStandard|cnStyle=eza@eza-2026-10-08.1"
+        // Mandarin eza式 is drawn from the downloaded language model pack, and this JVM has none:
+        // the requested style falls back to Standard Pinyin and the key says canonical, so
+        // installing the pack is what recomputes the row. The Cantonese case below cannot fall
+        // back - its spelling ships in the APK - and keeps the eza fragment.
+        assertFalse("the Mandarin reader's data ships in the pack, which tests do not carry",
+                com.spotifyplusplus.lyrics.language.MandarinReadings.available());
+        assertEquals("cn=pinyin|kr=rrStandard|cnStyle=canonical"
+                        + "|zhuyin=zhuyin-2026-11-18.2"
                         + "|tn=0|cy=Russian|cs=0",
                 new RomanizationOptions("pinyin", "rrStandard", false, "Russian", false,
                         ChineseOutputStyle.EZA).cacheKey());
         assertEquals("cn=jyutping|kr=rrStandard|cnStyle=eza@eza-2026-10-25.1"
+                        + "|zhuyin=zhuyin-2026-11-18.2"
                         + "|tn=1|cy=Ukrainian|cs=0",
                 new RomanizationOptions("jyutping-eza", "rrStandard", true, "Ukrainian", false)
                         .cacheKey());

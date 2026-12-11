@@ -256,10 +256,26 @@ public final class CatalogAdapters {
     /** Commits a terminal provider failure, classified into a durable or transient outcome. */
     public static boolean recordError(Context context, SourceId source, SpotifyTrack track,
                                       String error) {
+        return recordStatus(context, source, track,
+                ProviderFailureClassifier.classify(source, error));
+    }
+
+    /**
+     * Typed form: the status the failure chose at its origin is committed as-is. A provider that
+     * answered "nothing here" and one that timed out store different states, and neither depends on
+     * how the message happens to be worded.
+     */
+    public static boolean recordError(Context context, SourceId source, SpotifyTrack track,
+                                      ProviderFailure failure) {
+        return recordStatus(context, source, track,
+                failure == null ? ProviderStatus.TRANSIENT_ERROR : failure.status);
+    }
+
+    private static boolean recordStatus(Context context, SourceId source, SpotifyTrack track,
+                                        ProviderStatus status) {
         try {
             String bareId = CatalogSource.bareTrackId(track == null ? "" : track.uri);
             if (bareId.isEmpty() || source == null) return false;
-            ProviderStatus status = ProviderFailureClassifier.classify(source, error);
             long now = System.currentTimeMillis();
             CatalogPolicy policy = CatalogPolicy.read(context);
             return CatalogStore.transact(context, bareId,

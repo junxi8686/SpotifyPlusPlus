@@ -66,6 +66,9 @@ public final class LyricsSourcePickerDialog implements LyricsSessionManager.List
     private static final long CLIMB_SETTLE_MS = 3000L;
     private static final String KEY_CHECK_ALL = CatalogPickerModel.RowKind.ACTION_CHECK_ALL.name();
 
+    /** Request code for the owner's own TTML file picker; no other picker uses it. */
+    private static final int TTML_PICKER_REQUEST_CODE = 10261;
+
     /** Where short confirmations land (the fullscreen status line). */
     public interface StatusSink {
         void show(String message);
@@ -105,6 +108,8 @@ public final class LyricsSourcePickerDialog implements LyricsSessionManager.List
     private String tickTrackUri = "";
     private int tickGeneration;
     private String tickStatus = "";
+    /** The provider the lyrics on screen came from, shown in the title when stored rows are empty. */
+    private String liveSource = "";
     private boolean tickFetchInFlight;
 
     private LyricsSourcePickerDialog(Activity activity, LyricsHost host, SettingsUiStrings strings,
@@ -117,8 +122,23 @@ public final class LyricsSourcePickerDialog implements LyricsSessionManager.List
 
     public static void show(Activity activity, LyricsHost host, SettingsUiStrings strings,
                             StatusSink status) {
+        show(activity, host, strings, status, "");
+    }
+
+    /**
+     * As {@link #show(Activity, LyricsHost, SettingsUiStrings, StatusSink)}, naming the source the
+     * lyrics on screen actually came from. The picker reads the catalog, which can be empty for a
+     * track that is already rendering - a document served from the response cache never became a
+     * stored candidate. Without the name in the title the menu then told the owner that nothing was
+     * saved while their lyrics sat behind it, which reads as a broken panel rather than an empty
+     * catalog.
+     */
+    public static void show(Activity activity, LyricsHost host, SettingsUiStrings strings,
+                            StatusSink status, String liveSource) {
         if (activity == null || host == null) return;
-        new LyricsSourcePickerDialog(activity, host, strings, status).open();
+        LyricsSourcePickerDialog picker = new LyricsSourcePickerDialog(activity, host, strings, status);
+        picker.liveSource = liveSource == null ? "" : liveSource;
+        picker.open();
     }
 
     static LyricsSourcePickerDialog showForAgent(Activity activity, LyricsHost host,
@@ -161,8 +181,12 @@ public final class LyricsSourcePickerDialog implements LyricsSessionManager.List
                 return;
             }
             state = CatalogPickerState.initial(uri);
-            dialog = new PanelDialog(activity,
-                    text(strings, "source_picker_title", "Choose lyrics source"));
+            String title = text(strings, "source_picker_title", "Choose lyrics source");
+            if (!liveSource.isEmpty()) {
+                title = title + "  ·  " + text(strings, "source_picker_showing", "showing %1$s")
+                        .replace("%1$s", liveSource);
+            }
+            dialog = new PanelDialog(activity, title);
             rows = new LinearLayout(activity);
             rows.setOrientation(LinearLayout.VERTICAL);
             dialog.add(rows);
@@ -610,6 +634,97 @@ public final class LyricsSourcePickerDialog implements LyricsSessionManager.List
     }
 
     /**
+     * The system document picker for one {@code .ttml} file.
+     *
+     * <p>The result comes back through {@link ActivityResultBridge}: this dialog lives inside
+     * Spotify's activity, whose own {@code onActivityResult} knows nothing about our request. The
+     * picked file is copied into the app cache first, because the picker's content grant does not
+     * outlive the process and the parser wants a plain stream it can read off the main thread.
+     *
+     * <p>Only {@code .ttml} is accepted, and never more than
+     * {@link com.spotifyplusplus.lyrics.providers.LocalLyricsImport#MAX_BYTES}: the file becomes
+     * stored lyrics, so it gets the same ceiling and the same refusal the import itself applies.
+     */
+    private void pickTtml(String key) {
+        android.content.Intent intent = new android.content.Intent(
+                android.content.Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(android.content.Intent.EXTRA_MIME_TYPES, new String[]{
+                "application/ttml+xml", "application/xml", "text/xml", "text/plain",
+                "application/octet-stream"});
+        ActivityResultBridge.start(activity, intent, TTML_PICKER_REQUEST_CODE, data -> {
+            android.net.Uri uri = data == null ? null : data.getData();
+            if (closed || uri == null) return;
+            new Thread(() -> {
+                final java.io.File copy = copyTtmlToCache(uri);
+                handler.post(() -> {
+                    if (closed) {
+                        if (copy != null) copy.delete();
+                        return;
+                    }
+                    if (copy == null) {
+                        status(text(strings, "source_picker_import_failed",
+                                "Could not read that TTML file"));
+                        return;
+                    }
+                    run(key, callback -> host.importLocalLyrics(copy,
+                                    (success, detail) -> {
+                                        copy.delete();
+                                        callback.onComplete(success, detail);
+                                    }),
+                            text(strings, "source_picker_import_done", "Imported lyrics"));
+                });
+            }, "SpicyTtmlCopy").start();
+        });
+    }
+
+    /**
+     * Copies the picked document next to the app's own cache; null when it is not a {@code .ttml},
+     * cannot be opened, or is over the import's size ceiling. The picker's own name is what is
+     * checked: a content provider may serve any MIME type for a file it did not name.
+     */
+    private java.io.File copyTtmlToCache(android.net.Uri uri) {
+        java.io.File dir = new java.io.File(activity.getCacheDir(), "spicyex_ttml");
+        String name = "";
+        try (android.database.Cursor cursor = activity.getContentResolver().query(uri,
+                new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst() && cursor.getString(0) != null) {
+                name = cursor.getString(0);
+            }
+        } catch (Throwable ignored) {
+            // A provider that will not name the file is still read; its content decides.
+        }
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        // Only .ttml, as promised by the row: an .xml or an .lrc picked by mistake is refused
+        // here rather than parsed into whatever the TTML reader can salvage from it.
+        if (!lower.isEmpty() && !lower.endsWith(".ttml")) return null;
+        java.io.File out = new java.io.File(dir, "import-"
+                + System.currentTimeMillis() + ".ttml");
+        try {
+            if (!dir.isDirectory() && !dir.mkdirs()) return null;
+            long total = 0L;
+            try (java.io.InputStream in = activity.getContentResolver().openInputStream(uri);
+                 java.io.OutputStream os = new java.io.FileOutputStream(out)) {
+                if (in == null) return null;
+                byte[] buffer = new byte[64 * 1024];
+                int read;
+                while ((read = in.read(buffer)) > 0) {
+                    total += read;
+                    if (total > com.spotifyplusplus.lyrics.providers.LocalLyricsImport.MAX_BYTES) {
+                        throw new java.io.IOException("too large");
+                    }
+                    os.write(buffer, 0, read);
+                }
+            }
+            return total > 0L ? out : null;
+        } catch (Throwable error) {
+            out.delete();
+            return null;
+        }
+    }
+
+    /**
      * The one place a model is never asked, and no threshold decides anything.
      *
      * <p>Every automatic path in this module answers "is this the same recording?" - by score, by
@@ -842,6 +957,9 @@ public final class LyricsSourcePickerDialog implements LyricsSessionManager.List
                     break;
                 case ACTION_MANUAL_SEARCH:
                     promptManualSearch(key);
+                    break;
+                case ACTION_IMPORT:
+                    pickTtml(key);
                     break;
                 default:
                     break;
