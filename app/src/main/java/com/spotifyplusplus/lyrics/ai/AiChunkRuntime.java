@@ -90,7 +90,8 @@ public final class AiChunkRuntime {
 
             AiProviderConfig callConfig = args.config.forCall(record.repairs > 0, maxOutputTokens);
             AiProviderRequest request = new AiProviderRequest(args.chunk.context,
-                    args.config.targetLang, args.chunk.instructions, args.chunk.items);
+                    args.config.targetLang, args.chunk.instructions, args.chunk.items,
+                    AiTextWire.gatewayReasoningEffort(args.config));
 
             AiProviderResult result;
             try {
@@ -155,7 +156,8 @@ public final class AiChunkRuntime {
             }
 
             try {
-                List<Object> raw = AiResponseReader.readItems(result.rawText);
+                List<Object> raw = AiTextWire.readItems(result.rawText, args.chunk.items,
+                        args.config.layer);
                 AiResponseValidator.Partition partition = AiResponseValidator.partition(raw,
                         args.chunk.items, args.config.layer, args.config.targetLang);
                 if (!partition.structural.isEmpty()) {
@@ -288,7 +290,8 @@ public final class AiChunkRuntime {
         record.attempts++;
         AiProviderConfig reAskConfig = args.config.forCall(true, maxOutputTokens);
         AiProviderRequest reAskRequest = new AiProviderRequest(args.chunk.context,
-                args.config.targetLang, args.chunk.instructions, reAskItems);
+                args.config.targetLang, args.chunk.instructions, reAskItems,
+                AiTextWire.gatewayReasoningEffort(args.config));
         long reservation = (long) args.chunk.estimatedInputTokens + maxOutputTokens;
 
         AiProviderResult retry;
@@ -317,7 +320,7 @@ public final class AiChunkRuntime {
         }
 
         try {
-            List<Object> raw = AiResponseReader.readItems(retry.rawText);
+            List<Object> raw = AiTextWire.readItems(retry.rawText, reAskItems, args.config.layer);
             AiResponseValidator.Partition second = AiResponseValidator.partition(raw,
                     reAskItems, args.config.layer, args.config.targetLang);
             if (!second.structural.isEmpty()) {
