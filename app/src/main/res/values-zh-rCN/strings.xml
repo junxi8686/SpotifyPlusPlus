@@ -906,4 +906,7 @@
     <string name="settings_diagnostic_motion_slide">整行滑动</string>
     <string name="settings_diagnostic_motion_enabled">系统动画</string>
     <string name="source_picker_showing">正在显示 %1$s</string>
+    <string name="settings_log_export">导出诊断日志</string>
+    <string name="settings_log_exported_to">日志已保存到 %1$s</string>
+    <string name="settings_log_export_failed">日志导出失败</string>
 </resources>

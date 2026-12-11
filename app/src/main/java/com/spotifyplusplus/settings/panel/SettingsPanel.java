@@ -868,6 +868,11 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
                     if (BackupPicker.startExport(context)) return;
                     exportToDownloadsOffThread();
                 });
+        // Diagnostics sit beside the backup pair: both write a single file into Downloads, and a bug
+        // report wants them together.
+        rows.actionRow(group, Kind.BUG,
+                uiStrings.get("settings_log_export", "Export diagnostics log"),
+                v -> exportLogOffThread());
         rows.actionRow(group, Kind.REFRESH,
                 uiStrings.get("settings_backup_import", "Import settings and data"),
                 v -> {
@@ -893,6 +898,23 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
             final String text = message;
             uiHandler.post(() -> toast(text));
         }, "spicy-backup-export").start();
+    }
+
+    /** Writes the diagnostic snapshot into Downloads; local only, never uploaded. */
+    private void exportLogOffThread() {
+        final String failed = uiStrings.get("settings_log_export_failed", "Could not export the log");
+        final String savedFormat = uiStrings.get("settings_log_exported_to", "Log saved to %1$s");
+        new Thread(() -> {
+            String message;
+            try {
+                String path = com.spotifyplusplus.settings.LogExport.exportToDownloads(context, store);
+                message = path == null ? failed : String.format(savedFormat, path);
+            } catch (Throwable failure) {
+                message = failed;
+            }
+            final String text = message;
+            uiHandler.post(() -> toast(text));
+        }, "spicy-log-export").start();
     }
 
     /**

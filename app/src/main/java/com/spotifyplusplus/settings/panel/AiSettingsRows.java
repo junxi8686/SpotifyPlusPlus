@@ -13,6 +13,7 @@ import android.widget.Toast;
 import com.spotifyplusplus.lyrics.ai.AiCredentialStore;
 import com.spotifyplusplus.lyrics.ai.AiEndpoint;
 import com.spotifyplusplus.lyrics.ai.AiGeminiProvider;
+import com.spotifyplusplus.lyrics.ai.AiModelDescriptor;
 import com.spotifyplusplus.lyrics.ai.AiModelLiveState;
 import com.spotifyplusplus.lyrics.ai.AiModelDiscoveryState;
 import com.spotifyplusplus.lyrics.ai.AiModelListResult;
@@ -21,11 +22,10 @@ import com.spotifyplusplus.lyrics.ai.AiModelProbe;
 import com.spotifyplusplus.lyrics.ai.AiRuntimeFailureLog;
 import com.spotifyplusplus.lyrics.ai.AiSettings;
 import com.spotifyplusplus.settings.SettingsWriter;
-import com.spotifyplusplus.settings.values.AiGatewayReasoning;
 import com.spotifyplusplus.ui.ActionIconDrawable;
 import com.spotifyplusplus.ui.PanelDialog;
+import com.spotifyplusplus.ui.PanelPickerPopup;
 
-import java.util.ArrayList;
 import java.util.List;
 
 import com.spotifyplusplus.xposed.XpLog;
@@ -135,15 +135,6 @@ public final class AiSettingsRows {
                 icon(ActionIconDrawable.Kind.TEST,
                         "settings_ai_action_test_model", "Test selected model",
                         v -> testModel()));
-
-        // Only a self-supplied gateway has an effort to choose: OpenRouter and DeepSeek carry a
-        // fixed one in their wire token, and Gemini has no such block. The row is absent rather
-        // than disabled, because a disabled row would imply the value applies to this provider.
-        if (settings.isCustomEndpoint()) {
-            host.selector(content, host.string("settings_ai_reasoning", "Reasoning effort"),
-                    reasoningLabel(settings.gatewayReasoning()),
-                    v -> chooseReasoning());
-        }
     }
 
     /**
@@ -236,11 +227,7 @@ public final class AiSettingsRows {
     }
 
     /**
-     * Opens the model chooser, then fills it with the models this key can actually use.
-     *
-     * <p>The chooser opens before discovery returns: the stored model is usable at once, and a
-     * typed id is always usable, so a slow or failed model list costs the owner a wait rather than
-     * the ability to choose. The list then fills in place, and search filters it by id.
+     * Fetches the models this key can actually use, then lets the owner pick one.
      *
      * <p>Never auto-selected, even when only one comes back: the choice is part of cache identity,
      * and one made silently is one the owner cannot remember making when the results change.
@@ -254,28 +241,18 @@ public final class AiSettingsRows {
             toast(host.string("settings_ai_needs_endpoint", "Set an endpoint first"));
             return;
         }
-        final AiModelPicker picker = new AiModelPicker(context, pickerLabels(),
-                settings.modelName(), model -> {
-                    settings.setModelName(model);
-                    host.rebuild();
-                });
-        picker.show();
-
         final AiModelDiscoveryState.Attempt attempt = discovery.begin(settings);
-        if (attempt == null) {
-            // Another discovery is still in flight; typing an id does not need this one.
-            picker.status(host.string("settings_ai_runtime_unavailable", "AI runtime unavailable"));
-            return;
-        }
-        picker.status(host.string("settings_ai_checking", "Checking…"));
+        if (attempt == null) return;
+        toast(host.string("settings_ai_checking", "Checking…"));
         final Handler handler = new Handler(context.getMainLooper());
         // Backstop only: paged discovery on a slow link (dead-route fallback plus several
         // model-list pages) legitimately exceeds 30s. The transport enforces its own ceiling;
         // this only reclaims a hung settings action so it never spins forever.
         final Runnable timeout = () -> {
             attempt.signal.abort("model_discovery_timeout");
-            if (!discovery.finish(settings, attempt)) return;
-            picker.status(host.string("settings_ai_runtime_unavailable", "AI runtime unavailable"));
+            if (discovery.finish(settings, attempt) && anchor.isAttachedToWindow()) {
+                toast(host.string("settings_ai_runtime_unavailable", "AI runtime unavailable"));
+            }
         };
         handler.postDelayed(timeout, 60000L);
         new Thread(() -> {
@@ -287,12 +264,8 @@ public final class AiSettingsRows {
                         + failureToken(result));
                 handler.post(() -> {
                     handler.removeCallbacks(timeout);
-                    if (!discovery.finish(settings, attempt)) return;
-                    if (result.ok) {
-                        picker.models(AiGeminiProvider.withSuggestedFirst(result.models));
-                        picker.status("");
-                    } else {
-                        picker.status(failureLabel(result));
+                    if (discovery.finish(settings, attempt) && anchor.isAttachedToWindow()) {
+                        showModels(anchor, result, attempt);
                     }
                 });
             } catch (Throwable failure) {
@@ -300,55 +273,32 @@ public final class AiSettingsRows {
                         + AiRuntimeFailureLog.describe(failure));
                 handler.post(() -> {
                     handler.removeCallbacks(timeout);
-                    if (!discovery.finish(settings, attempt)) return;
-                    picker.status(host.string("settings_ai_runtime_unavailable",
-                            "AI runtime unavailable"));
+                    if (discovery.finish(settings, attempt) && anchor.isAttachedToWindow()) {
+                        toast(host.string("settings_ai_runtime_unavailable", "AI runtime unavailable"));
+                    }
                 });
             }
         }, "ai-model-discovery").start();
     }
 
-    /** The picker's own vocabulary, resolved once so its rows read like the panel's. */
-    private AiModelPicker.Labels pickerLabels() {
-        return new AiModelPicker.Labels(
-                host.string("settings_ai_model", "Model"),
-                host.string("settings_ai_model_search", "Search models"),
-                host.string("settings_ai_model_use", "Use “%1$s”"),
-                host.string("settings_ai_model_current", "Current"),
-                host.string("settings_ai_model_manual", "Type a model ID"));
-    }
-
-    /** How much reasoning the gateway is asked for: a request shape, so its label names the bound. */
-    private String reasoningLabel(AiGatewayReasoning value) {
-        switch (value) {
-            case LOW: return host.string("settings_ai_reasoning_low", "Low");
-            case MEDIUM: return host.string("settings_ai_reasoning_medium", "Medium");
-            case HIGH: return host.string("settings_ai_reasoning_high", "High");
-            default: return host.string("settings_ai_reasoning_off", "Off");
+    private void showModels(View anchor, AiModelListResult result, AiModelDiscoveryState.Attempt attempt) {
+        if (!result.ok) {
+            toast(failureLabel(result));
+            return;
         }
-    }
-
-    /**
-     * Chooses the reasoning effort written into a self-supplied gateway's request.
-     *
-     * <p>Written through the panel's one commit point like any other setting, so the row and the
-     * body the next call sends cannot disagree. The value is part of the configuration identity,
-     * which is why changing it is allowed to leave older answers cached under the effort they were
-     * bought with.
-     */
-    private void chooseReasoning() {
-        List<PanelDialog.Option> options = new ArrayList<>();
-        for (AiGatewayReasoning value : AiGatewayReasoning.values()) {
-            options.add(PanelDialog.Option.of(value.storedLabel(), reasoningLabel(value)));
+        List<AiModelDescriptor> models = AiGeminiProvider.withSuggestedFirst(result.models);
+        if (models.isEmpty()) {
+            toast(host.string("settings_ai_no_models", "No usable models for this key"));
+            return;
         }
-        PanelDialog dialog = new PanelDialog(context,
-                host.string("settings_ai_reasoning", "Reasoning effort"));
-        dialog.secondary(host.string("settings_ai_cancel", "Cancel"), null);
-        dialog.listOptions(options, settings.gatewayReasoning().storedLabel(), value -> () -> {
-            writer.put(Settings.AI_GATEWAY_REASONING, value);
+        String current = settings.modelName();
+        java.util.List<String> names = new java.util.ArrayList<>();
+        for (AiModelDescriptor model : models) names.add(model.name);
+        PanelPickerPopup.show(context, anchor, names, current, name -> {
+            if (!anchor.isAttachedToWindow() || !discovery.canSelect(settings, attempt)) return;
+            settings.setModelName(name);
             host.rebuild();
         });
-        dialog.show();
     }
 
     private void testModel() {

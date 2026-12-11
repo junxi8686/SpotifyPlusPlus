@@ -889,4 +889,7 @@
     <string name="settings_diagnostic_motion_slide">Line slide</string>
     <string name="settings_diagnostic_motion_enabled">System animations</string>
     <string name="source_picker_showing">showing %1$s</string>
+    <string name="settings_log_export">Export diagnostics log</string>
+    <string name="settings_log_exported_to">Log saved to %1$s</string>
+    <string name="settings_log_export_failed">Could not export the log</string>
 </resources>

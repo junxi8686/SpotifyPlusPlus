@@ -1,5 +1,6 @@
 package com.spotifyplusplus.lyrics.ai;
 
+import com.spotifyplusplus.lyrics.ai.AiCredentialStore;
 import android.content.Context;
 
 import com.spotifyplusplus.Settings;
@@ -8,7 +9,6 @@ import com.spotifyplusplus.lyrics.TranslationConfig;
 import com.spotifyplusplus.lyrics.session.LayerKind;
 import com.spotifyplusplus.settings.values.AiButtonBehavior;
 import com.spotifyplusplus.settings.values.AiDeepSeekReasoning;
-import com.spotifyplusplus.settings.values.AiGatewayReasoning;
 import com.spotifyplusplus.settings.values.AiPronunciationMode;
 import com.spotifyplusplus.settings.values.AiPronunciationSource;
 import com.spotifyplusplus.settings.values.AiProviderChoice;
@@ -199,19 +199,6 @@ public final class AiSettings {
 
     public AiCredentialStore credentials() {
         return credentials;
-    }
-
-    /**
-     * How much reasoning a self-supplied gateway is asked to buy, or {@link
-     * AiGatewayReasoning#OFF} for "ask for none".
-     *
-     * <p>Read here rather than at the settings row so the row, the request body and the record's
-     * configuration identity all read one value. It is deliberately not consulted for any other
-     * provider: OpenRouter and DeepSeek carry their own fixed effort, and Gemini has no such knob.
-     */
-    public AiGatewayReasoning gatewayReasoning() {
-        return store == null ? AiGatewayReasoning.DEFAULT
-                : store.get(Settings.AI_GATEWAY_REASONING, AiGatewayReasoning.class);
     }
 
     public boolean hasCredential() {
@@ -526,13 +513,6 @@ public final class AiSettings {
             AiDeepSeekReasoning mode = store == null ? AiDeepSeekReasoning.DEFAULT
                     : store.get(Settings.AI_DEEPSEEK_REASONING, AiDeepSeekReasoning.class);
             return deepSeekProviderVersion(mode);
-        }
-        if (choice == AiProviderChoice.CUSTOM) {
-            // No effort keeps the bare wire token, so every record bought before this row existed
-            // stays addressable. An effort is part of what was asked for, and therefore part of
-            // the identity a cached answer is served under.
-            String effort = gatewayReasoning().wireEffort();
-            return effort.isEmpty() ? "openai-v1" : "openai-v1+reasoning=" + effort;
         }
         return usesOpenAiWire() ? "openai-v1" : "v1beta";
     }
